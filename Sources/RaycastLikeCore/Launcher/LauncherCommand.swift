@@ -9,6 +9,9 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         case clipboardHistory = "cmd.clipboard"
         case ocrRegion = "cmd.ocr.region"
         case ocrFullscreen = "cmd.ocr.fullscreen"
+        case yomitanLookup = "cmd.yomitan.lookup"
+        case yomitanOcrLookup = "cmd.yomitan.ocr"
+        case yomitanDictionaries = "cmd.yomitan.dictionaries"
     }
 
     public let kind: Kind
@@ -38,7 +41,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         subtitle: "Select screen area to copy English & Japanese text",
         symbolName: "text.viewfinder",
         aliases: ["ocr", "screenocr", "capture", "scan", "japanese", "crop", "text"],
-        defaultShortcut: HotkeySpec(keyCode: UInt16(kVK_ANSI_D), modifiers: [.command, .shift])
+        defaultShortcut: HotkeySpec.defaultOcrRegion
     )
 
     public static let ocrFullscreen = LauncherCommand(
@@ -51,11 +54,44 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         defaultShortcut: nil
     )
 
+    public static let yomitanLookup = LauncherCommand(
+        kind: .yomitanLookup,
+        title: "Yomitan Dictionary Lookup",
+        shortLabel: "Yomitan",
+        subtitle: "Search Japanese & bilingual Yomitan dictionaries with deinflection",
+        symbolName: "character.book.closed.ja",
+        aliases: ["yomitan", "yomichan", "japanese", "dictionary", "kanji", "lookup", "jisho"],
+        defaultShortcut: nil
+    )
+
+    public static let yomitanOcrLookup = LauncherCommand(
+        kind: .yomitanOcrLookup,
+        title: "OCR + Yomitan Lookup",
+        shortLabel: "OCR Yomitan",
+        subtitle: "Select screen text via OCR and look up words in Yomitan",
+        symbolName: "doc.text.magnifyingglass",
+        aliases: ["ocr", "yomitan", "yomichan", "scan", "japanese", "lookup", "translate"],
+        defaultShortcut: HotkeySpec.defaultOcrYomitan
+    )
+
+    public static let yomitanDictionaries = LauncherCommand(
+        kind: .yomitanDictionaries,
+        title: "Manage Yomitan Dictionaries",
+        shortLabel: "Dictionaries",
+        subtitle: "Import .zip Yomitan dictionaries, reorder priority, or toggle active decks",
+        symbolName: "books.vertical",
+        aliases: ["yomitan", "yomichan", "import", "dictionary", "zip", "manage"],
+        defaultShortcut: nil
+    )
+
     /// Ordered list of all built-in commands.
     public static let all: [LauncherCommand] = [
         .clipboardHistory,
         .ocrRegion,
-        .ocrFullscreen
+        .ocrFullscreen,
+        .yomitanLookup,
+        .yomitanOcrLookup,
+        .yomitanDictionaries
     ]
 
     public static func byKey(_ key: String) -> LauncherCommand? {

@@ -277,11 +277,13 @@ struct HyperKeyProcessorTests {
 
 @Suite("Clipboard History")
 struct ClipboardHistoryTests {
-    @Test("Default command shortcuts seed Option+V and Cmd+Shift+D once while staying editable")
+    @Test("Default command shortcuts seed Option+V, Cmd+Shift+T, and Cmd+Shift+D once while staying editable")
     func defaultCommandShortcutSeeding() throws {
         #expect(HotkeySpec.defaultClipboardHistory.displayString == "⌥V")
-        #expect(HotkeySpec.defaultOcrRegion.displayString == "⇧⌘D")
+        #expect(HotkeySpec.defaultOcrRegion.displayString == "⇧⌘T")
+        #expect(HotkeySpec.defaultOcrYomitan.displayString == "⇧⌘D")
         #expect(LauncherCommand.ocrFullscreen.defaultShortcut == nil)
+        #expect(LauncherCommand.all.count == 6)
 
         let db = try DatabaseManager(inMemory: true)
         try db.seedDefaultShortcutsIfNeeded(LauncherCommand.defaultShortcutSeeds)
@@ -289,6 +291,7 @@ struct ClipboardHistoryTests {
         let seeded = try db.fetchAllAppShortcuts()
         #expect(seeded[LauncherCommand.clipboardHistory.commandKey]?.spec == HotkeySpec.defaultClipboardHistory)
         #expect(seeded[LauncherCommand.ocrRegion.commandKey]?.spec == HotkeySpec.defaultOcrRegion)
+        #expect(seeded[LauncherCommand.yomitanOcrLookup.commandKey]?.spec == HotkeySpec.defaultOcrYomitan)
         #expect(seeded[LauncherCommand.ocrFullscreen.commandKey] == nil)
 
         // Removing a seeded shortcut persists across subsequent seed calls.
@@ -523,5 +526,158 @@ struct WindowSwitcherTests {
         let effect = sm.step(windowCount: 3, backward: false, startAtIndexZero: true)
         #expect(effect == .scheduleHoldReveal(selectedIndex: 0))
         #expect(sm.commitOnModifierRelease() == 0)
+    }
+}
+
+@Suite("Yomitan")
+struct YomitanTests {
+    @Test("Japanese normalization, romaji conversion, and mora splitting")
+    func japaneseUtilities() {
+        #expect(YomitanJapanese.normalizeText("ＡＢＣｶﾞｷﾞ") == "ABCガギ")
+        #expect(YomitanJapanese.katakanaToHiragana("カタカナ") == "かたかな")
+        #expect(YomitanJapanese.hiraganaToKatakana("ひらがな") == "ヒラガナ")
+        #expect(YomitanJapanese.romajiToHiragana("taberu") == "たべる")
+        #expect(YomitanJapanese.romajiToHiragana("kitta") == "きった")
+        #expect(YomitanJapanese.romajiToHiragana("shimbun") == "しんぶん")
+        #expect(YomitanJapanese.splitMorae("きょうと") == ["きょ", "う", "と"])
+        #expect(YomitanJapanese.splitMorae("たべる") == ["た", "べ", "る"])
+    }
+
+    @Test("Pure Swift Japanese deinflector recovers base forms across verbs and adjectives")
+    func deinflectionRules() {
+        let ate = YomitanDeinflector.deinflect("食べた").map(\.term)
+        #expect(ate.contains("食べる"))
+
+        let reading = YomitanDeinflector.deinflect("読んでいます").map(\.term)
+        #expect(reading.contains("読む"))
+
+        let couldnt = YomitanDeinflector.deinflect("できなかった").map(\.term)
+        #expect(couldnt.contains("できる"))
+
+        let notHigh = YomitanDeinflector.deinflect("高くなかった").map(\.term)
+        #expect(notHigh.contains("高い"))
+    }
+
+    @Test("Glossary parser handles v3 structured content, frequencies, and pitch accent payloads")
+    func glossaryAndMetaParsing() {
+        let structuredJSON = """
+        [
+          {"type": "structured-content", "content": [
+            {"tag": "ul", "content": [
+              {"tag": "li", "content": "to eat"},
+              {"tag": "li", "content": "to consume"}
+            ]}
+          ]}
+        ]
+        """
+        let lines = YomitanGlossaryParser.parseGlossaryLines(fromJSON: structuredJSON)
+        #expect(lines == ["• to eat", "• to consume"])
+
+        let freq = YomitanGlossaryParser.parseFrequency(
+            dictionary: "JPDB",
+            readingFilter: "たべる",
+            dataJSON: #"{"reading":"たべる","frequency":{"value":42,"displayValue":"42㋕"}}"#
+        )
+        #expect(freq?.numericValue == 42)
+        #expect(freq?.displayValue == "42㋕")
+
+        let pitches = YomitanGlossaryParser.parsePitches(
+            dictionary: "Kanjium",
+            readingFilter: "たべる",
+            dataJSON: #"{"reading":"たべる","pitches":[{"position":2,"tags":["v1"]}]}"#
+        )
+        #expect(pitches.count == 1)
+        #expect(pitches[0].position == 2)
+    }
+
+    @Test("Importer ingests v3 directory and LookupEngine resolves terms, sentences, pitch, freq, and kanji")
+    func importAndLookupPipeline() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yomitan-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let indexJSON = """
+        {
+          "title": "TestDict",
+          "revision": "2026.1",
+          "sequenced": true,
+          "format": 3,
+          "author": "Test"
+        }
+        """
+        let tagBankJSON = """
+        [
+          ["v1", "partOfSpeech", 0, "Ichidan verb", 0],
+          ["n", "partOfSpeech", 0, "Noun", 0]
+        ]
+        """
+        let termBankJSON = """
+        [
+          ["食べる", "たべる", "v1", "v1", 100, ["to eat"], 1, ""],
+          ["猫", "ねこ", "n", "", 90, ["cat", {"type": "structured-content", "content": "feline"}], 2, ""]
+        ]
+        """
+        let termMetaBankJSON = """
+        [
+          ["食べる", "freq", {"reading": "たべる", "frequency": 120}],
+          ["食べる", "pitch", {"reading": "たべる", "pitches": [{"position": 2}]}],
+          ["猫", "freq", 55],
+          ["猫", "pitch", {"reading": "ねこ", "pitches": [{"position": 1}]}]
+        ]
+        """
+        let kanjiBankJSON = """
+        [
+          ["食", "ショク ジキ", "く.う た.べる", "v1", ["eat", "food"], {"strokes": "9", "jlpt": "N5"}]
+        ]
+        """
+        let kanjiMetaBankJSON = """
+        [
+          ["食", "freq", 15]
+        ]
+        """
+
+        try indexJSON.write(to: tempDir.appendingPathComponent("index.json"), atomically: true, encoding: .utf8)
+        try tagBankJSON.write(to: tempDir.appendingPathComponent("tag_bank_1.json"), atomically: true, encoding: .utf8)
+        try termBankJSON.write(to: tempDir.appendingPathComponent("term_bank_1.json"), atomically: true, encoding: .utf8)
+        try termMetaBankJSON.write(to: tempDir.appendingPathComponent("term_meta_bank_1.json"), atomically: true, encoding: .utf8)
+        try kanjiBankJSON.write(to: tempDir.appendingPathComponent("kanji_bank_1.json"), atomically: true, encoding: .utf8)
+        try kanjiMetaBankJSON.write(to: tempDir.appendingPathComponent("kanji_meta_bank_1.json"), atomically: true, encoding: .utf8)
+
+        let db = try YomitanDatabase(inMemory: true)
+        let summary = try await YomitanImporter.importExtractedDirectory(at: tempDir, into: db)
+        #expect(summary.title == "TestDict")
+        #expect(summary.termCount == 2)
+        #expect(summary.termMetaCount == 4)
+        #expect(summary.kanjiCount == 1)
+
+        let engine = YomitanLookupEngine(database: db)
+
+        // Conjugated verb lookup + pitch + frequency + kanji breakdown
+        let conjugated = engine.lookup("食べなかった")
+        #expect(conjugated.hasEnabledDictionaries == true)
+        #expect(conjugated.terms.first?.expression == "食べる")
+        #expect(conjugated.terms.first?.pitches.first?.position == 2)
+        #expect(conjugated.terms.first?.frequencies.first?.numericValue == 120)
+        #expect(conjugated.kanji.first?.character == "食")
+        #expect(conjugated.kanji.first?.stats["strokes"] == "9")
+        #expect(conjugated.kanji.first?.frequencies.first?.numericValue == 15)
+
+        // Romaji lookup
+        let romaji = engine.lookup("neko")
+        #expect(romaji.terms.first?.expression == "猫")
+
+        // Sentence segmentation (OCR sentence)
+        let sentence = engine.lookup("猫を食べた")
+        let tokenExpressions = sentence.tokens.map(\.baseExpression)
+        #expect(tokenExpressions.contains("猫"))
+        #expect(tokenExpressions.contains("食べる"))
+
+        // Disabling dictionary suppresses results
+        try db.setDictionaryEnabled(title: "TestDict", enabled: false)
+        engine.invalidateCaches()
+        let disabledOutcome = engine.lookup("食べる")
+        #expect(disabledOutcome.hasEnabledDictionaries == false)
+        #expect(disabledOutcome.terms.isEmpty)
     }
 }

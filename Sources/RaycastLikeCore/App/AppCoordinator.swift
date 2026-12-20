@@ -11,9 +11,13 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var searchEngine: SearchEngine!
     private var clipboardMonitor: ClipboardMonitor!
     private var clipboardMediaDirectory: URL!
+    private var yomitanDatabase: YomitanDatabase!
+    private var yomitanLookupEngine: YomitanLookupEngine!
 
     private var panel: LauncherPanel!
     private var previewPanel: ClipboardPreviewPanel!
+    private var yomitanPanel: YomitanPanel!
+    private var yomitanViewController: YomitanViewController!
     private var statusHUDPanel: StatusHUDPanel!
     private var viewController: LauncherViewController!
     private var hotkeyMonitor: GlobalHotkeyMonitor!
@@ -91,6 +95,14 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         windowSwitcherController = WindowSwitcherController { [weak self] in
             self?.hotkeyMonitor?.clearWindowSwitcherSession()
         }
+
+        do {
+            yomitanDatabase = try YomitanDatabase()
+        } catch {
+            NSLog("RaycastLike failed to open Yomitan SQLite database, falling back to in-memory DB: \(error)")
+            yomitanDatabase = try! YomitanDatabase(inMemory: true)
+        }
+        yomitanLookupEngine = YomitanLookupEngine(database: yomitanDatabase)
 
         setupPanel()
         setupMenuBar()
@@ -208,6 +220,28 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 }
             }
         }
+
+        yomitanPanel = YomitanPanel()
+        yomitanViewController = YomitanViewController(
+            database: yomitanDatabase,
+            lookupEngine: yomitanLookupEngine,
+            onCopyText: { [weak self] text, feedback in
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
+                self?.statusHUDPanel.show(message: feedback, style: .success, duration: 1.2)
+            },
+            onRunOcrLookup: { [weak self] in
+                self?.runOCR(fullscreen: false, openYomitan: true)
+            },
+            onDismissRequested: { [weak self] in
+                self?.hideYomitanPanel()
+            }
+        )
+        yomitanPanel.contentViewController = yomitanViewController
+        yomitanPanel.onPerformKeyEquivalent = { [weak self] event in
+            self?.yomitanViewController.handleKeyEquivalent(event) ?? false
+        }
     }
 
     private func setupMenuBar() {
@@ -223,6 +257,15 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             },
             onRunOcrFullscreen: { [weak self] in
                 self?.runOCR(fullscreen: true)
+            },
+            onOpenYomitanLookup: { [weak self] in
+                self?.showYomitanPanel(tab: .lookup)
+            },
+            onRunOcrYomitan: { [weak self] in
+                self?.runOCR(fullscreen: false, openYomitan: true)
+            },
+            onOpenYomitanDictionaries: { [weak self] in
+                self?.showYomitanPanel(tab: .dictionaries)
             },
             onRefreshApps: { [weak self] in
                 _ = self?.appIndexer.refresh()
@@ -521,16 +564,60 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             runOCR(fullscreen: false)
         case .ocrFullscreen:
             runOCR(fullscreen: true)
+        case .yomitanLookup:
+            if viaGlobalShortcut && yomitanPanel.isVisible && yomitanPanel.isKeyWindow {
+                hideYomitanPanel()
+            } else {
+                showYomitanPanel(tab: .lookup)
+            }
+        case .yomitanOcrLookup:
+            runOCR(fullscreen: false, openYomitan: true)
+        case .yomitanDictionaries:
+            showYomitanPanel(tab: .dictionaries)
         }
     }
 
-    private func runOCR(fullscreen: Bool) {
+    public func showYomitanPanel(tab: YomitanPanelTab, initialQuery: String? = nil) {
+        if panel.isVisible {
+            hidePanel(restorePreviousApp: false)
+        }
+
+        let mouseLocation = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouseLocation, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        if let screen {
+            let visibleFrame = screen.visibleFrame
+            let size = YomitanPanel.defaultSize
+            yomitanPanel.setContentSize(size)
+            let x = visibleFrame.midX - (size.width / 2.0)
+            let y = visibleFrame.midY - (size.height / 2.0)
+            yomitanPanel.setFrameOrigin(NSPoint(x: round(x), y: round(y)))
+        }
+
+        yomitanViewController.present(tab: tab, initialQuery: initialQuery)
+        NSApp.activate(ignoringOtherApps: true)
+        yomitanPanel.makeKeyAndOrderFront(nil)
+        if tab == .lookup {
+            yomitanViewController.focusSearchField()
+        }
+    }
+
+    public func hideYomitanPanel() {
+        yomitanPanel.orderOut(nil)
+    }
+
+    private func runOCR(fullscreen: Bool, openYomitan: Bool = false) {
         guard !isRunningOCR else { return }
         isRunningOCR = true
 
         let wasLauncherVisible = panel.isVisible
+        let wasYomitanVisible = yomitanPanel.isVisible
         if wasLauncherVisible {
             hidePanel(restorePreviousApp: true)
+        }
+        if wasYomitanVisible {
+            yomitanPanel.orderOut(nil)
         }
 
         let activeScreenRect = OcrService.activeScreenCGRect()
@@ -538,8 +625,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             guard let self else { return }
             defer { self.isRunningOCR = false }
 
-            // Allow the launcher panel to finish ordering out before capturing the screen.
-            if wasLauncherVisible {
+            // Allow floating panels to finish ordering out before capturing the screen.
+            if wasLauncherVisible || wasYomitanVisible {
                 try? await Task.sleep(for: .milliseconds(150))
             }
 
@@ -554,10 +641,14 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 pasteboard.setString(text, forType: .string)
-                self.statusHUDPanel.show(
-                    message: "OCR succeeded · copied \(text.count) chars",
-                    style: .success
-                )
+                if openYomitan {
+                    self.showYomitanPanel(tab: .lookup, initialQuery: text)
+                } else {
+                    self.statusHUDPanel.show(
+                        message: "OCR succeeded · copied \(text.count) chars",
+                        style: .success
+                    )
+                }
             case .noTextDetected:
                 self.statusHUDPanel.show(message: "OCR failed: no text found", style: .failure)
             case .cancelled:
@@ -588,7 +679,13 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         menuBarController?.updateCommandShortcuts(
             clipboard: records[LauncherCommand.clipboardHistory.commandKey]?.spec,
             ocrRegion: records[LauncherCommand.ocrRegion.commandKey]?.spec,
-            ocrFullscreen: records[LauncherCommand.ocrFullscreen.commandKey]?.spec
+            ocrFullscreen: records[LauncherCommand.ocrFullscreen.commandKey]?.spec,
+            yomitanLookup: records[LauncherCommand.yomitanLookup.commandKey]?.spec,
+            yomitanOcr: records[LauncherCommand.yomitanOcrLookup.commandKey]?.spec,
+            yomitanDictionaries: records[LauncherCommand.yomitanDictionaries.commandKey]?.spec
+        )
+        yomitanViewController?.updateOcrButtonTitle(
+            shortcut: records[LauncherCommand.yomitanOcrLookup.commandKey]?.spec
         )
     }
 
