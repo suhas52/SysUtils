@@ -843,8 +843,8 @@ struct InstantSpaceSwitcherTests {
     func hotkeyMatching() {
         let hyper: HotkeyModifiers = [.control, .option, .command]
 
-        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_J), modifiers: hyper)) == .next)
-        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_K), modifiers: hyper)) == .previous)
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_J), modifiers: hyper)) == .previous)
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_K), modifiers: hyper)) == .next)
         #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_1), modifiers: hyper)) == .space(0))
         #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_5), modifiers: hyper)) == .space(4))
         #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_9), modifiers: hyper)) == .space(8))

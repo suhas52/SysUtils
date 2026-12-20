@@ -357,7 +357,7 @@ public final class SettingsViewController: NSViewController {
             ),
             makeSwitchRow(
                 title: "Instant Space Switcher (⌃⌥⌘ + J/K, 1–0)",
-                subtitle: "Switches Spaces instantly without animation (Hyper + J/K next/prev, 1–0 jump).",
+                subtitle: "Switches Spaces instantly without animation (Hyper + J/K prev/next, 1–0 jump).",
                 toggle: instantSpaceSwitcherSwitch
             ),
             makeSwitchRow(

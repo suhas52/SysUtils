@@ -8,16 +8,16 @@ public enum InstantSpaceAction: Sendable, Equatable {
     case previous
     case space(Int) // 0-based index (0...9 for keys 1...0)
 
-    /// Matches `⌃⌥⌘ + J` (next), `⌃⌥⌘ + K` (previous), or `⌃⌥⌘ + 1..0` (space 0...9).
+    /// Matches `⌃⌥⌘ + J` (previous), `⌃⌥⌘ + K` (next), or `⌃⌥⌘ + 1..0` (space 0...9).
     public static func from(spec: HotkeySpec) -> InstantSpaceAction? {
         let hyperModifiers: HotkeyModifiers = [.control, .option, .command]
         guard spec.modifiers == hyperModifiers else { return nil }
 
         switch Int(spec.keyCode) {
         case kVK_ANSI_J:
-            return .next
-        case kVK_ANSI_K:
             return .previous
+        case kVK_ANSI_K:
+            return .next
         case kVK_ANSI_1:
             return .space(0)
         case kVK_ANSI_2:
