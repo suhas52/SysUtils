@@ -744,3 +744,43 @@ struct YomitanTests {
         #expect(bases == ["聞く", "こと", "ない"])
     }
 }
+
+@Suite("MiddleClick")
+struct MiddleClickTests {
+    @Test("C-ABI MTTouch struct matches 96-byte MultitouchSupport stride")
+    func touchLayout() {
+        #expect(MemoryLayout<MTTouch>.stride == 96)
+    }
+
+    @Test("Emits middle click on quick stationary 3-finger tap and rejects holds, drags, 4 fingers, and double-fires")
+    func threeFingerTapStateMachine() {
+        var sm = MiddleClickTapStateMachine()
+        let p3: [SIMD2<Float>] = [SIMD2(0.2, 0.3), SIMD2(0.4, 0.3), SIMD2(0.6, 0.3)]
+
+        // Quick stationary 3-finger tap (< 300ms, < 0.05 distance delta) -> true on release
+        #expect(sm.processFrame(fingerPositions: p3, timestamp: 1.00) == false)
+        #expect(sm.processFrame(fingerPositions: p3, timestamp: 1.10) == false)
+        #expect(sm.processFrame(fingerPositions: [], timestamp: 1.15) == true)
+
+        // Immediate second tap inside 90ms cooldown -> suppressed
+        #expect(sm.processFrame(fingerPositions: p3, timestamp: 1.18) == false)
+        #expect(sm.processFrame(fingerPositions: [], timestamp: 1.21) == false)
+
+        // 4 fingers arriving cancels gesture
+        let p4 = p3 + [SIMD2(0.8, 0.3)]
+        #expect(sm.processFrame(fingerPositions: p3, timestamp: 2.00) == false)
+        #expect(sm.processFrame(fingerPositions: p4, timestamp: 2.05) == false)
+        #expect(sm.processFrame(fingerPositions: [], timestamp: 2.10) == false)
+
+        // Moving too far (> 0.05 Manhattan delta) cancels gesture
+        let moved: [SIMD2<Float>] = [SIMD2(0.3, 0.3), SIMD2(0.5, 0.3), SIMD2(0.7, 0.3)]
+        #expect(sm.processFrame(fingerPositions: p3, timestamp: 3.00) == false)
+        #expect(sm.processFrame(fingerPositions: moved, timestamp: 3.08) == false)
+        #expect(sm.processFrame(fingerPositions: [], timestamp: 3.12) == false)
+
+        // Holding > 300ms cancels gesture
+        #expect(sm.processFrame(fingerPositions: p3, timestamp: 4.00) == false)
+        #expect(sm.processFrame(fingerPositions: p3, timestamp: 4.35) == false)
+        #expect(sm.processFrame(fingerPositions: [], timestamp: 4.40) == false)
+    }
+}

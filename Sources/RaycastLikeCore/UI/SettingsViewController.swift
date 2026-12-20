@@ -19,6 +19,7 @@ public final class SettingsViewController: NSViewController {
         public let screenRecordingGranted: Bool
         public let hyperKeyEnabled: Bool
         public let windowSwitcherEnabled: Bool
+        public let middleClickEnabled: Bool
         public let indexedAppCount: Int
         public let yomitanDictionaryCount: Int
 
@@ -27,6 +28,7 @@ public final class SettingsViewController: NSViewController {
             screenRecordingGranted: Bool,
             hyperKeyEnabled: Bool,
             windowSwitcherEnabled: Bool,
+            middleClickEnabled: Bool,
             indexedAppCount: Int,
             yomitanDictionaryCount: Int
         ) {
@@ -34,6 +36,7 @@ public final class SettingsViewController: NSViewController {
             self.screenRecordingGranted = screenRecordingGranted
             self.hyperKeyEnabled = hyperKeyEnabled
             self.windowSwitcherEnabled = windowSwitcherEnabled
+            self.middleClickEnabled = middleClickEnabled
             self.indexedAppCount = indexedAppCount
             self.yomitanDictionaryCount = yomitanDictionaryCount
         }
@@ -45,6 +48,7 @@ public final class SettingsViewController: NSViewController {
     private let onRequestScreenRecording: () -> Void
     private let onSetHyperKeyEnabled: (Bool) -> Void
     private let onSetWindowSwitcherEnabled: (Bool) -> Void
+    private let onSetMiddleClickEnabled: (Bool) -> Void
     private let onRefreshApps: () -> Int
     private let onOpenYomitanDictionaries: () -> Void
     private let onSaveShortcut: (String, HotkeySpec) -> Void
@@ -68,6 +72,7 @@ public final class SettingsViewController: NSViewController {
 
     private let hyperKeySwitch = NSSwitch()
     private let windowSwitcherSwitch = NSSwitch()
+    private let middleClickSwitch = NSSwitch()
     private let launchAtLoginSwitch = NSSwitch()
     private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "Start RaycastLike automatically when logging in.")
 
@@ -82,6 +87,7 @@ public final class SettingsViewController: NSViewController {
         onRequestScreenRecording: @escaping () -> Void,
         onSetHyperKeyEnabled: @escaping (Bool) -> Void,
         onSetWindowSwitcherEnabled: @escaping (Bool) -> Void,
+        onSetMiddleClickEnabled: @escaping (Bool) -> Void,
         onRefreshApps: @escaping () -> Int,
         onOpenYomitanDictionaries: @escaping () -> Void,
         onSaveShortcut: @escaping (String, HotkeySpec) -> Void,
@@ -95,6 +101,7 @@ public final class SettingsViewController: NSViewController {
         self.onRequestScreenRecording = onRequestScreenRecording
         self.onSetHyperKeyEnabled = onSetHyperKeyEnabled
         self.onSetWindowSwitcherEnabled = onSetWindowSwitcherEnabled
+        self.onSetMiddleClickEnabled = onSetMiddleClickEnabled
         self.onRefreshApps = onRefreshApps
         self.onOpenYomitanDictionaries = onOpenYomitanDictionaries
         self.onSaveShortcut = onSaveShortcut
@@ -134,6 +141,7 @@ public final class SettingsViewController: NSViewController {
         hyperKeySwitch.state = snap.hyperKeyEnabled ? .on : .off
         hyperKeySwitch.isEnabled = snap.accessibilityGranted
         windowSwitcherSwitch.state = snap.windowSwitcherEnabled ? .on : .off
+        middleClickSwitch.state = snap.middleClickEnabled ? .on : .off
 
         let loginEnabled = (SMAppService.mainApp.status == .enabled)
         launchAtLoginSwitch.state = loginEnabled ? .on : .off
@@ -321,6 +329,8 @@ public final class SettingsViewController: NSViewController {
         hyperKeySwitch.action = #selector(hyperKeySwitchToggled(_:))
         windowSwitcherSwitch.target = self
         windowSwitcherSwitch.action = #selector(windowSwitcherSwitchToggled(_:))
+        middleClickSwitch.target = self
+        middleClickSwitch.action = #selector(middleClickSwitchToggled(_:))
         launchAtLoginSwitch.target = self
         launchAtLoginSwitch.action = #selector(launchAtLoginSwitchToggled(_:))
 
@@ -334,6 +344,11 @@ public final class SettingsViewController: NSViewController {
                 title: "Window Switcher (⌘Tab)",
                 subtitle: "Replaces system ⌘Tab with a Space-scoped per-window icon & title switcher.",
                 toggle: windowSwitcherSwitch
+            ),
+            makeSwitchRow(
+                title: "Three-Finger Tap Middle Click",
+                subtitle: "Translates a quick 3-finger trackpad tap into a middle mouse button click.",
+                toggle: middleClickSwitch
             ),
             makeSwitchRow(
                 title: "Launch at Login",
@@ -584,6 +599,11 @@ public final class SettingsViewController: NSViewController {
 
     @objc private func windowSwitcherSwitchToggled(_ sender: NSSwitch) {
         onSetWindowSwitcherEnabled(sender.state == .on)
+        refreshState()
+    }
+
+    @objc private func middleClickSwitchToggled(_ sender: NSSwitch) {
+        onSetMiddleClickEnabled(sender.state == .on)
         refreshState()
     }
 

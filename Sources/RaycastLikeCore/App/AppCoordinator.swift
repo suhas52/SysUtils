@@ -25,6 +25,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var hotkeyMonitor: GlobalHotkeyMonitor!
     private var hyperKeyRemapper: HyperKeyRemapper!
     private var windowSwitcherController: WindowSwitcherController!
+    private var middleClickController: MiddleClickController!
     private var menuBarController: MenuBarController!
 
     private var previousFrontmostApp: NSRunningApplication?
@@ -35,6 +36,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
 
     private static let hyperKeyPreferenceKey = "hyperKeyEnabled"
     private static let windowSwitcherPreferenceKey = "windowSwitcherEnabled"
+    private static let middleClickPreferenceKey = "middleClickEnabled"
     private var isHyperKeyEnabled: Bool {
         get {
             if UserDefaults.standard.object(forKey: Self.hyperKeyPreferenceKey) == nil {
@@ -56,6 +58,18 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
         set {
             UserDefaults.standard.set(newValue, forKey: Self.windowSwitcherPreferenceKey)
+        }
+    }
+
+    private var isMiddleClickEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.middleClickPreferenceKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.middleClickPreferenceKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.middleClickPreferenceKey)
         }
     }
 
@@ -97,6 +111,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         windowSwitcherController = WindowSwitcherController { [weak self] in
             self?.hotkeyMonitor?.clearWindowSwitcherSession()
         }
+        middleClickController = MiddleClickController()
 
         do {
             yomitanDatabase = try YomitanDatabase()
@@ -121,6 +136,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             Task { @MainActor [weak self] in
                 self?.hotkeyMonitor?.resetHyperState()
                 self?.windowSwitcherController?.cancel()
+                self?.middleClickController?.scheduleRestart(delay: 2.5)
             }
         }
 
@@ -140,6 +156,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
         hyperKeyRemapper?.disable(synchronous: true)
         windowSwitcherController?.cancel()
+        middleClickController?.stop()
         hotkeyMonitor?.stop()
         clipboardMonitor?.stop()
         appIndexer?.stopWatching()
@@ -257,6 +274,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                         screenRecordingGranted: false,
                         hyperKeyEnabled: false,
                         windowSwitcherEnabled: false,
+                        middleClickEnabled: false,
                         indexedAppCount: 0,
                         yomitanDictionaryCount: 0
                     )
@@ -266,6 +284,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                     screenRecordingGranted: CGPreflightScreenCaptureAccess(),
                     hyperKeyEnabled: self.isHyperKeyEnabled,
                     windowSwitcherEnabled: self.isWindowSwitcherEnabled,
+                    middleClickEnabled: self.isMiddleClickEnabled,
                     indexedAppCount: self.appIndexer.currentApps().count,
                     yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
                 )
@@ -284,6 +303,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             },
             onSetWindowSwitcherEnabled: { [weak self] enabled in
                 self?.setWindowSwitcherEnabled(enabled)
+            },
+            onSetMiddleClickEnabled: { [weak self] enabled in
+                self?.setMiddleClickEnabled(enabled)
             },
             onRefreshApps: { [weak self] in
                 guard let self else { return 0 }
@@ -359,6 +381,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 self.viewController.setAccessibilityGranted(granted)
                 self.settingsViewController?.refreshState()
                 self.syncHyperKeyState(accessibilityGranted: granted)
+                self.syncMiddleClickState(accessibilityGranted: granted)
             }
         )
         hotkeyMonitor.setHyperKeyEnabled(isHyperKeyEnabled)
@@ -387,6 +410,20 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             hyperKeyRemapper.enable()
         } else {
             hyperKeyRemapper.disable(synchronous: false)
+        }
+    }
+
+    private func setMiddleClickEnabled(_ enabled: Bool) {
+        isMiddleClickEnabled = enabled
+        let trusted = GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false)
+        syncMiddleClickState(accessibilityGranted: trusted)
+    }
+
+    private func syncMiddleClickState(accessibilityGranted: Bool) {
+        if isMiddleClickEnabled && accessibilityGranted {
+            middleClickController.start()
+        } else {
+            middleClickController.stop()
         }
     }
 
