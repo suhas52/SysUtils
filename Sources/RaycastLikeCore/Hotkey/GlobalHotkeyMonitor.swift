@@ -2,9 +2,12 @@ import ApplicationServices
 import Carbon
 import Foundation
 
-/// Intercepts global keyboard shortcuts using a single `CGEventTap` at the session head:
-/// 1. The reserved `Cmd + Space` launcher toggle (swallowed so Spotlight does not appear).
-/// 2. User-configured per-app shortcuts persisted in SQLite.
+/// Intercepts global keyboard shortcuts and powers the system-wide Hyper key using a single
+/// `CGEventTap` at the session head:
+/// 1. Converts the HID-remapped Caps Lock (`F18`) into `Control + Command + Option` while held,
+///    swallowing standalone taps so quick presses do nothing.
+/// 2. Intercepts the reserved `Cmd + Space` launcher toggle (swallowed so Spotlight does not appear).
+/// 3. Dispatches user-configured per-app shortcuts persisted in SQLite.
 ///
 /// Requires Accessibility permission (`AXIsProcessTrusted`). If permission is not yet granted,
 /// this monitor polls at a low interval and activates the tap automatically the moment access is allowed.
@@ -15,6 +18,7 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
 
     private let stateLock = NSLock()
     private var appShortcutsBySpec: [HotkeySpec: String] = [:]
+    private var hyperProcessor = HyperKeyProcessor(isEnabled: true)
     private var recordingSuspended = false
     private var swallowedKeyUpCodes = Set<UInt16>()
 
@@ -31,6 +35,20 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
         self.onTrigger = onTrigger
         self.onAppShortcut = onAppShortcut
         self.onPermissionChanged = onPermissionChanged
+    }
+
+    /// Enables or disables Hyper key processing inside the event tap.
+    public func setHyperKeyEnabled(_ enabled: Bool) {
+        stateLock.lock()
+        hyperProcessor.isEnabled = enabled
+        stateLock.unlock()
+    }
+
+    /// Clears any held Hyper key state (for example on system wake).
+    public func resetHyperState() {
+        stateLock.lock()
+        hyperProcessor.reset()
+        stateLock.unlock()
     }
 
     /// Replaces the active per-app global shortcut table atomically.
@@ -123,7 +141,9 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
     private func installEventTap() -> Bool {
         if eventTap != nil { return true }
 
-        let eventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        let eventMask = (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.keyUp.rawValue)
+            | (1 << CGEventType.flagsChanged.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
 
         guard let tap = CGEvent.tapCreate(
@@ -153,6 +173,9 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
 
     private func handleCGEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            stateLock.lock()
+            hyperProcessor.reset()
+            stateLock.unlock()
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
@@ -164,6 +187,19 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
         let keyCode = UInt16(rawKeyCode)
+
+        stateLock.lock()
+        let hyperAction = hyperProcessor.process(type: type, keyCode: keyCode, flags: event.flags)
+        stateLock.unlock()
+
+        switch hyperAction {
+        case .swallow:
+            return nil
+        case .rewriteFlags(let rewrittenFlags):
+            event.flags = rewrittenFlags
+        case .passThrough:
+            break
+        }
 
         if type == .keyUp {
             stateLock.lock()

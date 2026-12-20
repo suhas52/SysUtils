@@ -13,10 +13,25 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
     private var panel: LauncherPanel!
     private var viewController: LauncherViewController!
     private var hotkeyMonitor: GlobalHotkeyMonitor!
+    private var hyperKeyRemapper: HyperKeyRemapper!
     private var menuBarController: MenuBarController!
 
     private var previousFrontmostApp: NSRunningApplication?
     private var appShortcutsByKey: [String: AppShortcutRecord] = [:]
+    private var wakeObserver: NSObjectProtocol?
+
+    private static let hyperKeyPreferenceKey = "hyperKeyEnabled"
+    private var isHyperKeyEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.hyperKeyPreferenceKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.hyperKeyPreferenceKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.hyperKeyPreferenceKey)
+        }
+    }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -41,10 +56,22 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             evaluator: evaluator
         )
 
+        hyperKeyRemapper = HyperKeyRemapper()
+
         setupPanel()
         setupMenuBar()
         setupHotkeyMonitor()
         reloadAppShortcuts()
+
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.hotkeyMonitor?.resetHyperState()
+            }
+        }
 
         appIndexer.onAppsChanged = { [weak self] in
             Task { @MainActor [weak self] in
@@ -56,6 +83,11 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        hyperKeyRemapper?.disable(synchronous: true)
         hotkeyMonitor?.stop()
         appIndexer?.stopWatching()
     }
@@ -116,10 +148,14 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
                 _ = self?.appIndexer.refresh()
                 self?.viewController.reloadResults(resetSelection: false)
             },
+            onToggleHyperKey: { [weak self] in
+                self?.toggleHyperKey()
+            },
             onRequestAccessibility: { [weak self] in
                 self?.promptForAccessibility()
             }
         )
+        menuBarController.setHyperKeyEnabled(isHyperKeyEnabled)
     }
 
     private func setupHotkeyMonitor() {
@@ -131,11 +167,31 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
                 self?.launchAppByKey(appKey)
             },
             onPermissionChanged: { [weak self] granted in
-                self?.viewController.setAccessibilityGranted(granted)
-                self?.menuBarController.setAccessibilityGranted(granted)
+                guard let self else { return }
+                self.viewController.setAccessibilityGranted(granted)
+                self.menuBarController.setAccessibilityGranted(granted)
+                self.syncHyperKeyState(accessibilityGranted: granted)
             }
         )
+        hotkeyMonitor.setHyperKeyEnabled(isHyperKeyEnabled)
         hotkeyMonitor.start(promptIfNeeded: true)
+    }
+
+    private func toggleHyperKey() {
+        isHyperKeyEnabled.toggle()
+        menuBarController.setHyperKeyEnabled(isHyperKeyEnabled)
+        let trusted = GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false)
+        syncHyperKeyState(accessibilityGranted: trusted)
+    }
+
+    private func syncHyperKeyState(accessibilityGranted: Bool) {
+        let shouldRun = isHyperKeyEnabled && accessibilityGranted
+        hotkeyMonitor.setHyperKeyEnabled(shouldRun)
+        if shouldRun {
+            hyperKeyRemapper.enable()
+        } else {
+            hyperKeyRemapper.disable(synchronous: false)
+        }
     }
 
     // MARK: - Panel Presentation

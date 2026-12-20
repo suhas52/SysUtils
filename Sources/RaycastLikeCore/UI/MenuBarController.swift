@@ -4,23 +4,31 @@ import AppKit
 @MainActor
 public final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
+    private let hyperKeyMenuItem = NSMenuItem(title: "Hyper Key (Caps Lock → ⌃⌥⌘)", action: nil, keyEquivalent: "")
     private let accessibilityMenuItem = NSMenuItem(title: "Accessibility: Checking...", action: nil, keyEquivalent: "")
 
     private let onOpenLauncher: () -> Void
     private let onRefreshApps: () -> Void
+    private let onToggleHyperKey: () -> Void
     private let onRequestAccessibility: () -> Void
 
     public init(
         onOpenLauncher: @escaping () -> Void,
         onRefreshApps: @escaping () -> Void,
+        onToggleHyperKey: @escaping () -> Void,
         onRequestAccessibility: @escaping () -> Void
     ) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.onOpenLauncher = onOpenLauncher
         self.onRefreshApps = onRefreshApps
+        self.onToggleHyperKey = onToggleHyperKey
         self.onRequestAccessibility = onRequestAccessibility
         super.init()
         setupMenu()
+    }
+
+    public func setHyperKeyEnabled(_ enabled: Bool) {
+        hyperKeyMenuItem.state = enabled ? .on : .off
     }
 
     public func setAccessibilityGranted(_ granted: Bool) {
@@ -48,6 +56,11 @@ public final class MenuBarController: NSObject {
 
         menu.addItem(.separator())
 
+        hyperKeyMenuItem.target = self
+        hyperKeyMenuItem.action = #selector(handleToggleHyperKey)
+        hyperKeyMenuItem.state = .on
+        menu.addItem(hyperKeyMenuItem)
+
         accessibilityMenuItem.target = self
         accessibilityMenuItem.action = #selector(handleAccessibility)
         menu.addItem(accessibilityMenuItem)
@@ -67,6 +80,10 @@ public final class MenuBarController: NSObject {
 
     @objc private func handleRefresh() {
         onRefreshApps()
+    }
+
+    @objc private func handleToggleHyperKey() {
+        onToggleHyperKey()
     }
 
     @objc private func handleAccessibility() {

@@ -199,3 +199,78 @@ struct AppShortcutTests {
         #expect(try db.fetchAllAppShortcuts().isEmpty)
     }
 }
+
+@Suite("HyperKeyProcessor")
+struct HyperKeyProcessorTests {
+    @Test("Quick press swallows trigger keyDown and keyUp without injecting or emitting")
+    func quickPressDoesNothing() {
+        var processor = HyperKeyProcessor(isEnabled: true)
+
+        let down = processor.process(type: .keyDown, keyCode: HyperKeyProcessor.triggerKeyCode, flags: [])
+        #expect(down == .swallow)
+        #expect(processor.isHyperHeld == true)
+
+        let up = processor.process(type: .keyUp, keyCode: HyperKeyProcessor.triggerKeyCode, flags: [])
+        #expect(up == .swallow)
+        #expect(processor.isHyperHeld == false)
+
+        // Subsequent keystrokes are completely unaffected
+        let normalKey = processor.process(type: .keyDown, keyCode: UInt16(kVK_ANSI_A), flags: [])
+        #expect(normalKey == .passThrough)
+    }
+
+    @Test("Holding Hyper injects Control + Command + Option and strips AlphaShift")
+    func holdingInjectsHyperModifiers() {
+        var processor = HyperKeyProcessor(isEnabled: true)
+        _ = processor.process(type: .keyDown, keyCode: HyperKeyProcessor.triggerKeyCode, flags: [])
+
+        let tDown = processor.process(
+            type: .keyDown,
+            keyCode: UInt16(kVK_ANSI_T),
+            flags: [.maskAlphaShift]
+        )
+        guard case .rewriteFlags(let downFlags) = tDown else {
+            Issue.record("Expected rewritten flags while Hyper is held")
+            return
+        }
+        #expect(downFlags.contains(.maskControl))
+        #expect(downFlags.contains(.maskCommand))
+        #expect(downFlags.contains(.maskAlternate))
+        #expect(!downFlags.contains(.maskShift))
+        #expect(!downFlags.contains(.maskAlphaShift))
+
+        // Preserves Shift when user holds Shift alongside Hyper
+        let shiftTDown = processor.process(
+            type: .keyDown,
+            keyCode: UInt16(kVK_ANSI_T),
+            flags: [.maskShift]
+        )
+        guard case .rewriteFlags(let shiftFlags) = shiftTDown else {
+            Issue.record("Expected rewritten flags with Shift preserved")
+            return
+        }
+        #expect(shiftFlags.contains(.maskShift))
+        #expect(shiftFlags.contains(.maskControl))
+        #expect(shiftFlags.contains(.maskCommand))
+        #expect(shiftFlags.contains(.maskAlternate))
+
+        _ = processor.process(type: .keyUp, keyCode: HyperKeyProcessor.triggerKeyCode, flags: [])
+        #expect(processor.isHyperHeld == false)
+    }
+
+    @Test("Disabling or resetting clears held Hyper state")
+    func disableAndReset() {
+        var processor = HyperKeyProcessor(isEnabled: true)
+        _ = processor.process(type: .keyDown, keyCode: HyperKeyProcessor.triggerKeyCode, flags: [])
+        #expect(processor.isHyperHeld == true)
+
+        processor.isEnabled = false
+        #expect(processor.isHyperHeld == false)
+        #expect(processor.process(type: .keyDown, keyCode: HyperKeyProcessor.triggerKeyCode, flags: []) == .passThrough)
+
+        processor.isEnabled = true
+        _ = processor.process(type: .keyDown, keyCode: HyperKeyProcessor.triggerKeyCode, flags: [])
+        processor.reset()
+        #expect(processor.isHyperHeld == false)
+    }
+}
