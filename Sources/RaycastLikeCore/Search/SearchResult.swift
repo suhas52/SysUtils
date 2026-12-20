@@ -37,6 +37,7 @@ public struct EvaluationResult: Sendable, Equatable {
 public enum SearchResult: Sendable, Equatable {
     case evaluation(EvaluationResult)
     case command(command: LauncherCommand, score: Double, launchCount: Int, matchedIndices: [Int])
+    case systemSetting(pane: SystemSettingsPane, score: Double, launchCount: Int, matchedIndices: [Int])
     case application(app: AppEntry, score: Double, launchCount: Int, matchedIndices: [Int])
     case clipboard(entry: ClipboardEntry, matchedIndices: [Int])
 
@@ -47,6 +48,8 @@ public enum SearchResult: Sendable, Equatable {
             return "eval:\(eval.kind.rawValue):\(eval.formattedAnswer)"
         case .command(let cmd, _, _, _):
             return "cmd:\(cmd.commandKey)"
+        case .systemSetting(let pane, _, _, _):
+            return "syspref:\(pane.paneKey)"
         case .application(let app, _, _, _):
             return "app:\(app.appKey)"
         case .clipboard(let entry, _):

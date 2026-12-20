@@ -792,3 +792,47 @@ struct MiddleClickTests {
         controller.stop()
     }
 }
+
+@Suite("System Settings Panes")
+struct SystemSettingsPaneTests {
+    @Test("All SystemSettingsPane keys are unique and URLs parse cleanly")
+    func registryIntegrity() {
+        let keys = Set(SystemSettingsPane.all.map(\.paneKey))
+        #expect(keys.count == SystemSettingsPane.all.count)
+        for pane in SystemSettingsPane.all {
+            #expect(pane.url != nil)
+            #expect(SystemSettingsPane.byKey(pane.paneKey) == pane)
+        }
+    }
+
+    @Test("SearchEngine surfaces System Settings deep links only when querying")
+    func searchEngineIncludesSettingsPanesOnQuery() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let engine = SearchEngine(
+            appIndexer: AppIndexer(directories: []),
+            database: db,
+            evaluator: ExpressionEvaluator(currencyService: CurrencyService(database: db))
+        )
+
+        // Empty query keeps the default launcher clean (apps + commands only).
+        #expect(engine.search(query: "").count == LauncherCommand.all.count)
+
+        let bluetoothResults = engine.search(query: "bluetooth")
+        let hasBluetooth = bluetoothResults.contains {
+            if case .systemSetting(let pane, _, _, _) = $0 {
+                return pane.paneKey == "syspref.bluetooth"
+            }
+            return false
+        }
+        #expect(hasBluetooth)
+
+        let screenRecResults = engine.search(query: "screen recording")
+        let hasScreenRec = screenRecResults.contains {
+            if case .systemSetting(let pane, _, _, _) = $0 {
+                return pane.paneKey == "syspref.privacy.screenrecording"
+            }
+            return false
+        }
+        #expect(hasScreenRec)
+    }
+}

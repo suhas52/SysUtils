@@ -214,6 +214,36 @@ final class ResultCellView: NSTableCellView {
                 badgeLabel.stringValue = "Command"
             }
 
+        case .systemSetting(let pane, _, let launchCount, let matchedIndices):
+            iconView.image = pane.iconImage(pointSize: 20)
+            iconView.contentTintColor = .secondaryLabelColor
+
+            titleLabel.attributedStringValue = Self.highlightedTitle(
+                pane.title,
+                matchedIndices: matchedIndices
+            )
+            subtitleLabel.stringValue = pane.subtitle
+            subtitleLabel.isHidden = false
+
+            if let shortcut {
+                shortcutPillLabel.stringValue = shortcut.displayString
+                shortcutPillBox.isHidden = false
+                textTrailingToBadgeConstraint?.isActive = false
+                textTrailingToShortcutConstraint?.isActive = true
+            } else {
+                shortcutPillBox.isHidden = true
+                textTrailingToShortcutConstraint?.isActive = false
+                textTrailingToBadgeConstraint?.isActive = true
+            }
+
+            if isSelected {
+                badgeLabel.stringValue = "Open  ↩"
+            } else if launchCount > 0 {
+                badgeLabel.stringValue = "\(launchCount)×"
+            } else {
+                badgeLabel.stringValue = "Setting"
+            }
+
         case .clipboard(let entry, let matchedIndices):
             configureClipboard(
                 entry: entry,

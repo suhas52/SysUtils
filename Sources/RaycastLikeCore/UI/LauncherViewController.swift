@@ -538,6 +538,12 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
                     query
                 )
             },
+            openSetting: { [weak self] pane in
+                self?.onActivateResult(
+                    .systemSetting(pane: pane, score: 0, launchCount: 0, matchedIndices: []),
+                    query
+                )
+            },
             openShortcutRecorder: { [weak self] key, title, icon in
                 self?.presentShortcutRecorder(targetKey: key, title: title, icon: icon)
             },
@@ -711,6 +717,8 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             shortcutForKey(app.appKey)
         case .command(let cmd, _, _, _):
             shortcutForKey(cmd.commandKey)
+        case .systemSetting(let pane, _, _, _):
+            shortcutForKey(pane.paneKey)
         case .evaluation, .clipboard:
             nil
         }

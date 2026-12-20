@@ -112,6 +112,26 @@ public final class SearchEngine: Sendable {
             ))
         }
 
+        for pane in SystemSettingsPane.all {
+            guard let bestMatch = bestFuzzyMatch(query: trimmed, primaryName: pane.title, aliases: pane.aliases) else {
+                continue
+            }
+            let usage = usageByKey[pane.paneKey]
+            let finalScore = scorer.combinedSearchScore(
+                fuzzyScore: bestMatch.score,
+                usage: usage,
+                appKey: pane.paneKey,
+                normalizedQuery: normalizedQuery,
+                affinities: affinities,
+                now: now
+            )
+            rankedMatches.append((
+                .systemSetting(pane: pane, score: finalScore, launchCount: usage?.launchCount ?? 0, matchedIndices: bestMatch.indices),
+                finalScore,
+                pane.title
+            ))
+        }
+
         rankedMatches.sort { lhs, rhs in
             if lhs.score != rhs.score {
                 return lhs.score > rhs.score

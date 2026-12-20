@@ -520,6 +520,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         case .command(let cmd, _, _, _):
             executeCommand(cmd, query: query)
 
+        case .systemSetting(let pane, _, _, _):
+            openSystemSettingsPane(pane, query: query)
+
         case .application(let app, _, _, _):
             launchApp(app, query: query)
 
@@ -615,8 +618,37 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             executeCommand(command, query: "", viaGlobalShortcut: true)
             return
         }
+        if let pane = SystemSettingsPane.byKey(key) {
+            openSystemSettingsPane(pane, query: "", viaGlobalShortcut: true)
+            return
+        }
         guard let app = appIndexer.currentApps().first(where: { $0.appKey == key }) else { return }
         launchApp(app, query: "")
+    }
+
+    private func openSystemSettingsPane(
+        _ pane: SystemSettingsPane,
+        query: String,
+        viaGlobalShortcut: Bool = false
+    ) {
+        if !viaGlobalShortcut {
+            try? database.recordAppLaunch(
+                appKey: pane.paneKey,
+                bundleID: nil,
+                appPath: pane.urlString,
+                query: query
+            )
+        }
+
+        if pane.paneKey == SystemSettingsPane.raycastLikeSettings.paneKey {
+            showSettingsPanel()
+            return
+        }
+
+        hidePanel(restorePreviousApp: false)
+        if let url = pane.url {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func executeCommand(
@@ -795,6 +827,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             reloadAppShortcuts()
             if let displacedKey {
                 let displacedName = LauncherCommand.byKey(displacedKey)?.title
+                    ?? SystemSettingsPane.byKey(displacedKey)?.title
                     ?? appIndexer.currentApps().first(where: { $0.appKey == displacedKey })?.name
                 if let displacedName {
                     viewController.showTransientFeedback("Set \(spec.displayString) (moved from \(displacedName))")

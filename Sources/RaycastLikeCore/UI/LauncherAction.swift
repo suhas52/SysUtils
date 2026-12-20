@@ -37,6 +37,7 @@ public struct ActionContext {
     public let currentShortcut: (String) -> HotkeySpec?
     public let openApp: (AppEntry) -> Void
     public let runCommand: (LauncherCommand) -> Void
+    public let openSetting: (SystemSettingsPane) -> Void
     public let openShortcutRecorder: (String, String, NSImage) -> Void
     public let removeShortcut: (String) -> Void
     public let copyText: (String, String) -> Void
@@ -52,6 +53,7 @@ public struct ActionContext {
         currentShortcut: @escaping (String) -> HotkeySpec?,
         openApp: @escaping (AppEntry) -> Void,
         runCommand: @escaping (LauncherCommand) -> Void,
+        openSetting: @escaping (SystemSettingsPane) -> Void,
         openShortcutRecorder: @escaping (String, String, NSImage) -> Void,
         removeShortcut: @escaping (String) -> Void,
         copyText: @escaping (String, String) -> Void,
@@ -66,6 +68,7 @@ public struct ActionContext {
         self.currentShortcut = currentShortcut
         self.openApp = openApp
         self.runCommand = runCommand
+        self.openSetting = openSetting
         self.openShortcutRecorder = openShortcutRecorder
         self.removeShortcut = removeShortcut
         self.copyText = copyText
@@ -106,6 +109,35 @@ public enum LauncherActionBuilder {
                 )
             )
             return (cmd.title, icon, items)
+
+        case .systemSetting(let pane, _, _, _):
+            let icon = pane.iconImage()
+            var items: [LauncherAction] = [
+                LauncherAction(
+                    id: "syspref.open",
+                    title: "Open \(pane.title)",
+                    systemImage: "arrow.up.forward.app",
+                    shortcutHint: "↩",
+                    perform: { context.openSetting(pane) }
+                )
+            ]
+            items.append(
+                contentsOf: shortcutActions(
+                    targetKey: pane.paneKey,
+                    targetTitle: pane.title,
+                    targetIcon: icon,
+                    context: context
+                )
+            )
+            items.append(
+                LauncherAction(
+                    id: "syspref.copyURL",
+                    title: "Copy Settings Link",
+                    systemImage: "link",
+                    perform: { context.copyText(pane.urlString, "Copied link") }
+                )
+            )
+            return (pane.title, icon, items)
 
         case .application(let app, _, _, _):
             let icon = context.appIcon(app)
