@@ -18,6 +18,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var viewController: LauncherViewController!
     private var hotkeyMonitor: GlobalHotkeyMonitor!
     private var hyperKeyRemapper: HyperKeyRemapper!
+    private var windowSwitcherController: WindowSwitcherController!
     private var menuBarController: MenuBarController!
 
     private var previousFrontmostApp: NSRunningApplication?
@@ -27,6 +28,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var isRunningOCR = false
 
     private static let hyperKeyPreferenceKey = "hyperKeyEnabled"
+    private static let windowSwitcherPreferenceKey = "windowSwitcherEnabled"
     private var isHyperKeyEnabled: Bool {
         get {
             if UserDefaults.standard.object(forKey: Self.hyperKeyPreferenceKey) == nil {
@@ -36,6 +38,18 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
         set {
             UserDefaults.standard.set(newValue, forKey: Self.hyperKeyPreferenceKey)
+        }
+    }
+
+    private var isWindowSwitcherEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.windowSwitcherPreferenceKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.windowSwitcherPreferenceKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.windowSwitcherPreferenceKey)
         }
     }
 
@@ -74,6 +88,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
 
         hyperKeyRemapper = HyperKeyRemapper()
+        windowSwitcherController = WindowSwitcherController { [weak self] in
+            self?.hotkeyMonitor?.clearWindowSwitcherSession()
+        }
 
         setupPanel()
         setupMenuBar()
@@ -89,6 +106,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.hotkeyMonitor?.resetHyperState()
+                self?.windowSwitcherController?.cancel()
             }
         }
 
@@ -107,6 +125,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             self.wakeObserver = nil
         }
         hyperKeyRemapper?.disable(synchronous: true)
+        windowSwitcherController?.cancel()
         hotkeyMonitor?.stop()
         clipboardMonitor?.stop()
         appIndexer?.stopWatching()
@@ -212,11 +231,15 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onToggleHyperKey: { [weak self] in
                 self?.toggleHyperKey()
             },
+            onToggleWindowSwitcher: { [weak self] in
+                self?.toggleWindowSwitcher()
+            },
             onRequestAccessibility: { [weak self] in
                 self?.promptForAccessibility()
             }
         )
         menuBarController.setHyperKeyEnabled(isHyperKeyEnabled)
+        menuBarController.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
     }
 
     private func setupHotkeyMonitor() {
@@ -227,6 +250,22 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onAppShortcut: { [weak self] key in
                 self?.triggerShortcutTarget(forKey: key)
             },
+            onWindowSwitcherTab: { [weak self] backward in
+                guard let self else { return }
+                if self.panel.isVisible {
+                    self.hidePanel(restorePreviousApp: false)
+                }
+                self.windowSwitcherController.handleTabPressed(backward: backward)
+            },
+            onWindowSwitcherArrow: { [weak self] backward in
+                self?.windowSwitcherController.handleArrowPressed(backward: backward)
+            },
+            onWindowSwitcherCommit: { [weak self] in
+                self?.windowSwitcherController.commitSelection()
+            },
+            onWindowSwitcherCancel: { [weak self] in
+                self?.windowSwitcherController.cancel()
+            },
             onPermissionChanged: { [weak self] granted in
                 guard let self else { return }
                 self.viewController.setAccessibilityGranted(granted)
@@ -235,7 +274,17 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             }
         )
         hotkeyMonitor.setHyperKeyEnabled(isHyperKeyEnabled)
+        hotkeyMonitor.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
         hotkeyMonitor.start(promptIfNeeded: true)
+    }
+
+    private func toggleWindowSwitcher() {
+        isWindowSwitcherEnabled.toggle()
+        menuBarController.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
+        hotkeyMonitor.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
+        if !isWindowSwitcherEnabled {
+            windowSwitcherController.cancel()
+        }
     }
 
     private func toggleHyperKey() {

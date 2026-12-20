@@ -62,6 +62,12 @@ public struct HotkeySpec: Sendable, Hashable {
     /// Reserved global shortcut for opening/toggling the launcher itself (`Cmd + Space`).
     public static let launcherToggle = HotkeySpec(keyCode: UInt16(kVK_Space), modifiers: .command)
 
+    /// Reserved global shortcut for switching windows (`Cmd + Tab`).
+    public static let windowSwitcher = HotkeySpec(keyCode: UInt16(kVK_Tab), modifiers: .command)
+
+    /// Reserved global shortcut for reverse window switching (`Cmd + Shift + Tab`).
+    public static let windowSwitcherBackward = HotkeySpec(keyCode: UInt16(kVK_Tab), modifiers: [.command, .shift])
+
     /// Default shortcut seeded for Clipboard History (`Option + V`; editable via `Cmd + K`).
     public static let defaultClipboardHistory = HotkeySpec(keyCode: UInt16(kVK_ANSI_V), modifiers: .option)
 
@@ -97,6 +103,9 @@ public struct HotkeySpec: Sendable, Hashable {
         }
         if self == Self.launcherToggle {
             return "⌘Space is reserved for opening RaycastLike"
+        }
+        if self == Self.windowSwitcher || self == Self.windowSwitcherBackward {
+            return "⌘Tab is reserved for the window switcher"
         }
         return nil
     }

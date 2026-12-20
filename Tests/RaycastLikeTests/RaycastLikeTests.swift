@@ -460,3 +460,60 @@ struct OcrAndCommandTests {
         #expect(ocrResults.contains { $0.id == "cmd:cmd.ocr.fullscreen" })
     }
 }
+
+@Suite("Window Switcher")
+struct WindowSwitcherTests {
+    @Test("Reserves Cmd+Tab and Cmd+Shift+Tab from app shortcut binding")
+    func reservesCmdTab() {
+        #expect(HotkeySpec.windowSwitcher.validateForAppBinding() != nil)
+        #expect(HotkeySpec.windowSwitcherBackward.validateForAppBinding() != nil)
+    }
+
+    @Test("Single quick Cmd+Tab switches without revealing overlay")
+    func quickSingleTabSwitchesSilently() {
+        var sm = WindowSwitcherStateMachine()
+        let effect = sm.step(windowCount: 4, backward: false)
+        #expect(effect == .scheduleHoldReveal(selectedIndex: 1))
+        #expect(sm.isOverlayVisible == false)
+
+        let chosen = sm.commitOnModifierRelease()
+        #expect(chosen == 1)
+        #expect(sm.isSessionActive == false)
+        #expect(sm.isOverlayVisible == false)
+    }
+
+    @Test("Holding Cmd past delay reveals switcher without pressing another Tab")
+    func holdCmdRevealsSwitcher() {
+        var sm = WindowSwitcherStateMachine()
+        _ = sm.step(windowCount: 3, backward: false)
+
+        let revealIndex = sm.holdDelayElapsed()
+        #expect(revealIndex == 1)
+        #expect(sm.isOverlayVisible == true)
+        #expect(sm.holdDelayElapsed() == nil)
+
+        #expect(sm.commitOnModifierRelease() == 1)
+        #expect(sm.isSessionActive == false)
+    }
+
+    @Test("Multiple Tabs show switcher immediately and cycle forward/backward")
+    func multiTabCyclesAndWraps() {
+        var sm = WindowSwitcherStateMachine()
+        let first = sm.step(windowCount: 3, backward: false)
+        #expect(first == .scheduleHoldReveal(selectedIndex: 1))
+
+        let second = sm.step(windowCount: 3, backward: false)
+        #expect(second == .showAndSelect(selectedIndex: 2))
+        #expect(sm.isOverlayVisible == true)
+
+        let third = sm.step(windowCount: 3, backward: false)
+        #expect(third == .showAndSelect(selectedIndex: 0))
+
+        let back = sm.step(windowCount: 3, backward: true)
+        #expect(back == .showAndSelect(selectedIndex: 2))
+
+        sm.cancel()
+        #expect(sm.isSessionActive == false)
+        #expect(sm.commitOnModifierRelease() == nil)
+    }
+}

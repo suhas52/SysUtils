@@ -8,6 +8,7 @@ public final class MenuBarController: NSObject {
     private let ocrRegionMenuItem = NSMenuItem(title: "OCR Screen Region", action: nil, keyEquivalent: "")
     private let ocrFullscreenMenuItem = NSMenuItem(title: "OCR Whole Screen", action: nil, keyEquivalent: "")
     private let hyperKeyMenuItem = NSMenuItem(title: "Hyper Key (Caps Lock → ⌃⌥⌘)", action: nil, keyEquivalent: "")
+    private let windowSwitcherMenuItem = NSMenuItem(title: "Window Switcher (⌘Tab)", action: nil, keyEquivalent: "")
     private let accessibilityMenuItem = NSMenuItem(title: "Accessibility: Checking...", action: nil, keyEquivalent: "")
 
     private let onOpenLauncher: () -> Void
@@ -16,6 +17,7 @@ public final class MenuBarController: NSObject {
     private let onRunOcrFullscreen: () -> Void
     private let onRefreshApps: () -> Void
     private let onToggleHyperKey: () -> Void
+    private let onToggleWindowSwitcher: () -> Void
     private let onRequestAccessibility: () -> Void
 
     public init(
@@ -25,6 +27,7 @@ public final class MenuBarController: NSObject {
         onRunOcrFullscreen: @escaping () -> Void,
         onRefreshApps: @escaping () -> Void,
         onToggleHyperKey: @escaping () -> Void,
+        onToggleWindowSwitcher: @escaping () -> Void,
         onRequestAccessibility: @escaping () -> Void
     ) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -34,9 +37,14 @@ public final class MenuBarController: NSObject {
         self.onRunOcrFullscreen = onRunOcrFullscreen
         self.onRefreshApps = onRefreshApps
         self.onToggleHyperKey = onToggleHyperKey
+        self.onToggleWindowSwitcher = onToggleWindowSwitcher
         self.onRequestAccessibility = onRequestAccessibility
         super.init()
         setupMenu()
+    }
+
+    public func setWindowSwitcherEnabled(_ enabled: Bool) {
+        windowSwitcherMenuItem.state = enabled ? .on : .off
     }
 
     public func updateCommandShortcuts(
@@ -95,6 +103,11 @@ public final class MenuBarController: NSObject {
         hyperKeyMenuItem.state = .on
         menu.addItem(hyperKeyMenuItem)
 
+        windowSwitcherMenuItem.target = self
+        windowSwitcherMenuItem.action = #selector(handleToggleWindowSwitcher)
+        windowSwitcherMenuItem.state = .on
+        menu.addItem(windowSwitcherMenuItem)
+
         accessibilityMenuItem.target = self
         accessibilityMenuItem.action = #selector(handleAccessibility)
         menu.addItem(accessibilityMenuItem)
@@ -130,6 +143,10 @@ public final class MenuBarController: NSObject {
 
     @objc private func handleToggleHyperKey() {
         onToggleHyperKey()
+    }
+
+    @objc private func handleToggleWindowSwitcher() {
+        onToggleWindowSwitcher()
     }
 
     @objc private func handleAccessibility() {

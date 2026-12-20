@@ -6,20 +6,28 @@ import Foundation
 /// `CGEventTap` at the session head:
 /// 1. Converts the HID-remapped Caps Lock (`F18`) into `Control + Command + Option` while held,
 ///    swallowing standalone taps so quick presses do nothing.
-/// 2. Intercepts the reserved `Cmd + Space` launcher toggle (swallowed so Spotlight does not appear).
-/// 3. Dispatches user-configured per-app shortcuts persisted in SQLite.
+/// 2. Intercepts `Cmd + Tab` / `Cmd + Shift + Tab` to drive the Space-scoped window switcher
+///    and detect `Cmd` release via `.flagsChanged`.
+/// 3. Intercepts the reserved `Cmd + Space` launcher toggle (swallowed so Spotlight does not appear).
+/// 4. Dispatches user-configured per-app and command shortcuts persisted in SQLite.
 ///
 /// Requires Accessibility permission (`AXIsProcessTrusted`). If permission is not yet granted,
 /// this monitor polls at a low interval and activates the tap automatically the moment access is allowed.
 public final class GlobalHotkeyMonitor: @unchecked Sendable {
     private let onTrigger: @MainActor @Sendable () -> Void
     private let onAppShortcut: (@MainActor @Sendable (String) -> Void)?
+    private let onWindowSwitcherTab: (@MainActor @Sendable (Bool) -> Void)?
+    private let onWindowSwitcherArrow: (@MainActor @Sendable (Bool) -> Void)?
+    private let onWindowSwitcherCommit: (@MainActor @Sendable () -> Void)?
+    private let onWindowSwitcherCancel: (@MainActor @Sendable () -> Void)?
     private let onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)?
 
     private let stateLock = NSLock()
     private var appShortcutsBySpec: [HotkeySpec: String] = [:]
     private var hyperProcessor = HyperKeyProcessor(isEnabled: true)
     private var recordingSuspended = false
+    private var windowSwitcherEnabled = true
+    private var windowSwitcherActive = false
     private var swallowedKeyUpCodes = Set<UInt16>()
 
     private var eventTap: CFMachPort?
@@ -30,11 +38,36 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
     public init(
         onTrigger: @escaping @MainActor @Sendable () -> Void,
         onAppShortcut: (@MainActor @Sendable (String) -> Void)? = nil,
+        onWindowSwitcherTab: (@MainActor @Sendable (Bool) -> Void)? = nil,
+        onWindowSwitcherArrow: (@MainActor @Sendable (Bool) -> Void)? = nil,
+        onWindowSwitcherCommit: (@MainActor @Sendable () -> Void)? = nil,
+        onWindowSwitcherCancel: (@MainActor @Sendable () -> Void)? = nil,
         onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         self.onTrigger = onTrigger
         self.onAppShortcut = onAppShortcut
+        self.onWindowSwitcherTab = onWindowSwitcherTab
+        self.onWindowSwitcherArrow = onWindowSwitcherArrow
+        self.onWindowSwitcherCommit = onWindowSwitcherCommit
+        self.onWindowSwitcherCancel = onWindowSwitcherCancel
         self.onPermissionChanged = onPermissionChanged
+    }
+
+    /// Enables or disables `Cmd + Tab` window switcher interception.
+    public func setWindowSwitcherEnabled(_ enabled: Bool) {
+        stateLock.lock()
+        windowSwitcherEnabled = enabled
+        if !enabled {
+            windowSwitcherActive = false
+        }
+        stateLock.unlock()
+    }
+
+    /// Clears the active `Cmd + Tab` session flag (for example if cancelled via UI).
+    public func clearWindowSwitcherSession() {
+        stateLock.lock()
+        windowSwitcherActive = false
+        stateLock.unlock()
     }
 
     /// Enables or disables Hyper key processing inside the event tap.
@@ -175,7 +208,14 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             stateLock.lock()
             hyperProcessor.reset()
+            let wasSwitching = windowSwitcherActive
+            windowSwitcherActive = false
             stateLock.unlock()
+            if wasSwitching, let cancelHandler = onWindowSwitcherCancel {
+                DispatchQueue.main.async {
+                    Task { @MainActor in cancelHandler() }
+                }
+            }
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
@@ -201,6 +241,24 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
             break
         }
 
+        if type == .flagsChanged {
+            stateLock.lock()
+            let shouldCommit = windowSwitcherActive && !event.flags.contains(.maskCommand)
+            if shouldCommit {
+                windowSwitcherActive = false
+            }
+            stateLock.unlock()
+
+            if shouldCommit, let commitHandler = onWindowSwitcherCommit {
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        commitHandler()
+                    }
+                }
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
         if type == .keyUp {
             stateLock.lock()
             let shouldSwallow = swallowedKeyUpCodes.remove(keyCode) != nil
@@ -217,6 +275,63 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
             modifiers: HotkeyModifiers(cgFlags: event.flags)
         )
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+
+        // Handle Cmd+Tab / Cmd+Shift+Tab and active-session navigation (Left/Right/Esc).
+        stateLock.lock()
+        let switcherEnabled = windowSwitcherEnabled && !recordingSuspended
+        let isSwitching = windowSwitcherActive
+        stateLock.unlock()
+
+        if switcherEnabled && (pressedSpec == HotkeySpec.windowSwitcher || pressedSpec == HotkeySpec.windowSwitcherBackward) {
+            stateLock.lock()
+            windowSwitcherActive = true
+            swallowedKeyUpCodes.insert(keyCode)
+            stateLock.unlock()
+
+            if !isRepeat, let tabHandler = onWindowSwitcherTab {
+                let backward = pressedSpec.modifiers.contains(.shift)
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        tabHandler(backward)
+                    }
+                }
+            }
+            return nil
+        }
+
+        if isSwitching {
+            if keyCode == UInt16(kVK_Escape) {
+                stateLock.lock()
+                windowSwitcherActive = false
+                swallowedKeyUpCodes.insert(keyCode)
+                stateLock.unlock()
+
+                if let cancelHandler = onWindowSwitcherCancel {
+                    DispatchQueue.main.async {
+                        Task { @MainActor in
+                            cancelHandler()
+                        }
+                    }
+                }
+                return nil
+            }
+
+            if keyCode == UInt16(kVK_RightArrow) || keyCode == UInt16(kVK_LeftArrow) {
+                stateLock.lock()
+                swallowedKeyUpCodes.insert(keyCode)
+                stateLock.unlock()
+
+                let backward = (keyCode == UInt16(kVK_LeftArrow))
+                if let arrowHandler = onWindowSwitcherArrow {
+                    DispatchQueue.main.async {
+                        Task { @MainActor in
+                            arrowHandler(backward)
+                        }
+                    }
+                }
+                return nil
+            }
+        }
 
         if pressedSpec == HotkeySpec.launcherToggle {
             stateLock.lock()
