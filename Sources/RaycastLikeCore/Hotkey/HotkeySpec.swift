@@ -65,8 +65,8 @@ public struct HotkeySpec: Sendable, Hashable {
     /// Default shortcut seeded for Clipboard History (`Option + V`; editable via `Cmd + K`).
     public static let defaultClipboardHistory = HotkeySpec(keyCode: UInt16(kVK_ANSI_V), modifiers: .option)
 
-    /// Default shortcut seeded for OCR Screen Region (`Cmd + D`; editable via `Cmd + K`).
-    public static let defaultOcrRegion = HotkeySpec(keyCode: UInt16(kVK_ANSI_D), modifiers: .command)
+    /// Default shortcut seeded for OCR Screen Region (`Cmd + Shift + D`; editable via `Cmd + K`).
+    public static let defaultOcrRegion = HotkeySpec(keyCode: UInt16(kVK_ANSI_D), modifiers: [.command, .shift])
 
     /// Reserved shortcut inside the launcher for opening the Actions menu (`Cmd + K`).
     public static let openActionsMenu = HotkeySpec(keyCode: UInt16(kVK_ANSI_K), modifiers: .command)

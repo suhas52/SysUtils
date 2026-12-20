@@ -55,7 +55,7 @@ public final class ShortcutRecorderOverlay: NSView {
         titleLabel.stringValue = "Shortcut for \(title)"
         keyPillLabel.stringValue = existingShortcut?.displayString ?? "Press shortcut keys…"
         keyPillLabel.textColor = existingShortcut == nil ? .secondaryLabelColor : .labelColor
-        statusLabel.stringValue = "Include ⌘, ⌥, or ⌃ (e.g. ⌥V or ⌘D). Press ⎋ to cancel."
+        statusLabel.stringValue = "Include ⌘, ⌥, or ⌃ (e.g. ⌥V or ⇧⌘D). Press ⎋ to cancel."
         statusLabel.textColor = .secondaryLabelColor
         clearButton.isHidden = (existingShortcut == nil)
 

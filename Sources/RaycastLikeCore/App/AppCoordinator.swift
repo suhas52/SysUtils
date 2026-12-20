@@ -134,9 +134,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onRemoveShortcut: { [weak self] key in
                 self?.removeShortcut(forKey: key)
             },
-            onRunCommand: { [weak self] command in
-                self?.executeCommand(command, query: "")
-            },
             onRevealApp: { [weak self] app in
                 self?.hidePanel(restorePreviousApp: false)
                 NSWorkspace.shared.activateFileViewerSelecting([app.url])

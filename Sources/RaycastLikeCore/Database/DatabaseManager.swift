@@ -430,32 +430,59 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
-    /// Seeds default shortcuts once on first run (tracked via `schema_meta`) so user edits
-    /// or removals persist across launches.
+    /// Seeds default shortcuts once on first run (tracked via `schema_meta`) and applies
+    /// one-time default shortcut migrations so user edits or removals persist across launches.
     public func seedDefaultShortcutsIfNeeded(_ defaults: [(key: String, spec: HotkeySpec)]) throws {
         let seedFlagKey = "seeded_default_command_shortcuts_v1"
-        let alreadySeeded: Bool = try queue.sync {
-            let sql = "SELECT value FROM schema_meta WHERE key = ? LIMIT 1;"
-            var found = false
+        let migratedV2Key = "migrated_ocr_region_default_v2"
+
+        let (alreadySeeded, alreadyMigratedV2): (Bool, Bool) = try queue.sync {
+            let sql = "SELECT key FROM schema_meta WHERE key IN (?, ?);"
+            var seeded = false
+            var migrated = false
             try withStatementLocked(sql) { stmt in
                 bindText(stmt, index: 1, value: seedFlagKey)
-                if sqlite3_step(stmt) == SQLITE_ROW {
-                    found = true
+                bindText(stmt, index: 2, value: migratedV2Key)
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let foundKey = columnText(stmt, index: 0)
+                    if foundKey == seedFlagKey { seeded = true }
+                    if foundKey == migratedV2Key { migrated = true }
                 }
             }
-            return found
-        }
-        guard !alreadySeeded else { return }
-
-        for (key, spec) in defaults {
-            _ = try saveAppShortcut(appKey: key, spec: spec)
+            return (seeded, migrated)
         }
 
-        try queue.sync {
-            let sql = "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, '1');"
-            try withStatementLocked(sql) { stmt in
-                bindText(stmt, index: 1, value: seedFlagKey)
-                try stepDoneLocked(stmt)
+        if !alreadySeeded {
+            for (key, spec) in defaults {
+                _ = try saveAppShortcut(appKey: key, spec: spec)
+            }
+            try queue.sync {
+                let sql = "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, '1');"
+                try withStatementLocked(sql) { stmt in
+                    bindText(stmt, index: 1, value: seedFlagKey)
+                    try stepDoneLocked(stmt)
+                }
+                try withStatementLocked(sql) { stmt in
+                    bindText(stmt, index: 1, value: migratedV2Key)
+                    try stepDoneLocked(stmt)
+                }
+            }
+            return
+        }
+
+        // One-time update: if OCR Screen Region still uses the previous default (Cmd+D),
+        // move it to the new default (Cmd+Shift+D) unless the user already customized/removed it.
+        if !alreadyMigratedV2 {
+            let oldDefault = HotkeySpec(keyCode: HotkeySpec.defaultOcrRegion.keyCode, modifiers: .command)
+            if let current = try fetchAllAppShortcuts()["cmd.ocr.region"], current.spec == oldDefault {
+                _ = try saveAppShortcut(appKey: "cmd.ocr.region", spec: HotkeySpec.defaultOcrRegion)
+            }
+            try queue.sync {
+                let sql = "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, '1');"
+                try withStatementLocked(sql) { stmt in
+                    bindText(stmt, index: 1, value: migratedV2Key)
+                    try stepDoneLocked(stmt)
+                }
             }
         }
     }

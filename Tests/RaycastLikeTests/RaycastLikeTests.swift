@@ -277,10 +277,10 @@ struct HyperKeyProcessorTests {
 
 @Suite("Clipboard History")
 struct ClipboardHistoryTests {
-    @Test("Default command shortcuts seed Option+V and Cmd+D once while staying editable")
+    @Test("Default command shortcuts seed Option+V and Cmd+Shift+D once while staying editable")
     func defaultCommandShortcutSeeding() throws {
         #expect(HotkeySpec.defaultClipboardHistory.displayString == "⌥V")
-        #expect(HotkeySpec.defaultOcrRegion.displayString == "⌘D")
+        #expect(HotkeySpec.defaultOcrRegion.displayString == "⇧⌘D")
         #expect(LauncherCommand.ocrFullscreen.defaultShortcut == nil)
 
         let db = try DatabaseManager(inMemory: true)

@@ -38,7 +38,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         subtitle: "Select screen area to copy English & Japanese text",
         symbolName: "text.viewfinder",
         aliases: ["ocr", "screenocr", "capture", "scan", "japanese", "crop", "text"],
-        defaultShortcut: HotkeySpec(keyCode: UInt16(kVK_ANSI_D), modifiers: .command)
+        defaultShortcut: HotkeySpec(keyCode: UInt16(kVK_ANSI_D), modifiers: [.command, .shift])
     )
 
     public static let ocrFullscreen = LauncherCommand(
