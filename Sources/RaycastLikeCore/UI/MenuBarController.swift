@@ -1,0 +1,79 @@
+import AppKit
+
+/// Minimal menu-bar status item providing quick access, index refresh, Accessibility status, and Quit.
+@MainActor
+public final class MenuBarController: NSObject {
+    private let statusItem: NSStatusItem
+    private let accessibilityMenuItem = NSMenuItem(title: "Accessibility: Checking...", action: nil, keyEquivalent: "")
+
+    private let onOpenLauncher: () -> Void
+    private let onRefreshApps: () -> Void
+    private let onRequestAccessibility: () -> Void
+
+    public init(
+        onOpenLauncher: @escaping () -> Void,
+        onRefreshApps: @escaping () -> Void,
+        onRequestAccessibility: @escaping () -> Void
+    ) {
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        self.onOpenLauncher = onOpenLauncher
+        self.onRefreshApps = onRefreshApps
+        self.onRequestAccessibility = onRequestAccessibility
+        super.init()
+        setupMenu()
+    }
+
+    public func setAccessibilityGranted(_ granted: Bool) {
+        accessibilityMenuItem.title = granted
+            ? "Accessibility: Granted (⌘Space active)"
+            : "Accessibility: Click to Grant ⌘Space"
+        accessibilityMenuItem.isEnabled = !granted
+    }
+
+    private func setupMenu() {
+        if let button = statusItem.button {
+            button.image = NSImage(systemSymbolName: "command.square", accessibilityDescription: "RaycastLike")
+            button.image?.isTemplate = true
+        }
+
+        let menu = NSMenu()
+
+        let openItem = NSMenuItem(title: "Open Launcher (⌘Space)", action: #selector(handleOpen), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        let refreshItem = NSMenuItem(title: "Refresh Applications", action: #selector(handleRefresh), keyEquivalent: "r")
+        refreshItem.target = self
+        menu.addItem(refreshItem)
+
+        menu.addItem(.separator())
+
+        accessibilityMenuItem.target = self
+        accessibilityMenuItem.action = #selector(handleAccessibility)
+        menu.addItem(accessibilityMenuItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "Quit RaycastLike", action: #selector(handleQuit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        statusItem.menu = menu
+    }
+
+    @objc private func handleOpen() {
+        onOpenLauncher()
+    }
+
+    @objc private func handleRefresh() {
+        onRefreshApps()
+    }
+
+    @objc private func handleAccessibility() {
+        onRequestAccessibility()
+    }
+
+    @objc private func handleQuit() {
+        NSApp.terminate(nil)
+    }
+}

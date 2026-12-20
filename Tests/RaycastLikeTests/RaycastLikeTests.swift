@@ -1,0 +1,201 @@
+import Carbon
+import Foundation
+import Testing
+@testable import RaycastLikeCore
+
+@Suite("MathParser")
+struct MathParserTests {
+    @Test("Evaluates arithmetic, precedence, and functions")
+    func arithmeticAndFunctions() {
+        #expect(MathParser.evaluate("2 + 3 * 4") == 14)
+        #expect(MathParser.evaluate("(2 + 3) * 4") == 20)
+        #expect(MathParser.evaluate("2^10") == 1024)
+        #expect(MathParser.evaluate("sqrt(81) + 1") == 10)
+        #expect(MathParser.evaluate("2(3 + 4)") == 14)
+        #expect(MathParser.evaluate("1,000 + 2,500") == 3500)
+    }
+
+    @Test("Evaluates percentage expressions")
+    func percentages() {
+        #expect(MathParser.evaluate("20% of 150") == 30)
+        #expect(MathParser.evaluate("100 + 20%") == 120)
+        #expect(MathParser.evaluate("100 - 15%") == 85)
+    }
+
+    @Test("Ignores plain literals when requireOperatorOrFunction is true")
+    func ignoresPlainNumbers() {
+        #expect(MathParser.evaluate("42", requireOperatorOrFunction: true) == nil)
+        #expect(MathParser.evaluate("42", requireOperatorOrFunction: false) == 42)
+    }
+}
+
+@Suite("ExpressionEvaluator")
+struct ExpressionEvaluatorTests {
+    @Test("Converts weights, lengths, temperatures, and height shorthand")
+    func unitConversions() throws {
+        let evaluator = ExpressionEvaluator(currencyService: CurrencyService(database: nil))
+
+        let weight = try #require(evaluator.evaluate("10 kg to lbs"))
+        #expect(weight.kind == .unitConversion)
+        #expect(weight.formattedAnswer.contains("22.0462"))
+
+        let height = try #require(evaluator.evaluate("5'11"))
+        #expect(height.kind == .unitConversion)
+        #expect(height.formattedAnswer.contains("180.34"))
+
+        let temp = try #require(evaluator.evaluate("100 c to f"))
+        #expect(temp.formattedAnswer == "212 °F")
+
+        let implicit = try #require(evaluator.evaluate("180 cm"))
+        #expect(implicit.formattedAnswer.contains("5 ft"))
+    }
+
+    @Test("Converts currencies using cached and fallback rates")
+    func currencyConversions() throws {
+        let db = try DatabaseManager(inMemory: true)
+        try db.saveCurrencyRates(["USD": 1.0, "INR": 85.0, "EUR": 0.90])
+        let currency = CurrencyService(database: db)
+        let evaluator = ExpressionEvaluator(currencyService: currency)
+
+        let res = try #require(evaluator.evaluate("$10 to inr"))
+        #expect(res.kind == .currencyConversion)
+        #expect(res.formattedAnswer == "850 INR")
+
+        let expr = try #require(evaluator.evaluate("2 * 50 eur to usd"))
+        #expect(expr.kind == .currencyConversion)
+        #expect(expr.formattedAnswer.contains("111.11 USD"))
+    }
+}
+
+@Suite("Database, FuzzyMatcher, and Frecency Ranking")
+struct SearchAndDatabaseTests {
+    @Test("FuzzyMatcher prefers prefix and word-boundary matches")
+    func fuzzyScoring() throws {
+        let exact = try #require(FuzzyMatcher.match(query: "safari", in: "Safari"))
+        let prefix = try #require(FuzzyMatcher.match(query: "saf", in: "Safari"))
+        let acronym = try #require(FuzzyMatcher.match(query: "vsc", in: "Visual Studio Code"))
+        let nonMatch = FuzzyMatcher.match(query: "xyz", in: "Safari")
+
+        #expect(exact.score > prefix.score)
+        #expect(acronym.matchedIndices == [0, 7, 14])
+        #expect(nonMatch == nil)
+    }
+
+    @Test("SQLite launch history and query affinity promote frequently used apps")
+    func databaseAndRanking() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let now = Date()
+
+        let safari = AppEntry(appKey: "com.apple.Safari", name: "Safari", bundleID: "com.apple.Safari", path: "/Applications/Safari.app")
+        let slack = AppEntry(appKey: "com.tinyspeck.slackmacgap", name: "Slack", bundleID: "com.tinyspeck.slackmacgap", path: "/Applications/Slack.app")
+        let settings = AppEntry(appKey: "com.apple.systempreferences", name: "System Settings", bundleID: "com.apple.systempreferences", path: "/System/Applications/System Settings.app")
+
+        // Launch Slack 4 times, including for query "s"
+        for offset in 0..<4 {
+            try db.recordAppLaunch(
+                appKey: slack.appKey,
+                bundleID: slack.bundleID,
+                appPath: slack.path,
+                query: "s",
+                at: now.addingTimeInterval(TimeInterval(-offset * 60))
+            )
+        }
+
+        // Launch Safari once a week ago
+        try db.recordAppLaunch(
+            appKey: safari.appKey,
+            bundleID: safari.bundleID,
+            appPath: safari.path,
+            query: "saf",
+            at: now.addingTimeInterval(-7 * 24 * 3600)
+        )
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Create minimal dummy .app bundles for deterministic SearchEngine test
+        for name in ["Safari", "Slack", "System Settings"] {
+            let bundleDir = tempDir.appendingPathComponent("\(name).app/Contents", isDirectory: true)
+            try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "CFBundleIdentifier": name == "Safari" ? safari.appKey : (name == "Slack" ? slack.appKey : settings.appKey),
+                "CFBundleName": name
+            ]
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: bundleDir.appendingPathComponent("Info.plist"))
+        }
+
+        let indexer = AppIndexer(directories: [tempDir])
+        _ = indexer.refresh()
+
+        let engine = SearchEngine(
+            appIndexer: indexer,
+            database: db,
+            evaluator: ExpressionEvaluator(currencyService: CurrencyService(database: db))
+        )
+
+        // Empty query returns all apps sorted by frecency (Slack -> Safari -> System Settings)
+        let emptyResults = engine.search(query: "", now: now)
+        #expect(emptyResults.count == 3)
+        if case .application(let first, _, let count, _) = emptyResults[0] {
+            #expect(first.name == "Slack")
+            #expect(count == 4)
+        } else {
+            Issue.record("Expected application result first")
+        }
+
+        // Query "s" pushes Slack to the top via frecency + query affinity
+        let sResults = engine.search(query: "s", now: now)
+        if case .application(let topApp, _, _, _) = sResults.first {
+            #expect(topApp.name == "Slack")
+        } else {
+            Issue.record("Expected Slack first for query 's'")
+        }
+    }
+}
+
+@Suite("App Shortcuts & HotkeySpec")
+struct AppShortcutTests {
+    @Test("Validates modifier requirements and reserves Cmd+Space")
+    func hotkeyValidation() {
+        let valid = HotkeySpec(keyCode: UInt16(kVK_ANSI_T), modifiers: [.option])
+        #expect(valid.validateForAppBinding() == nil)
+        #expect(valid.displayString == "⌥T")
+
+        let shiftOnly = HotkeySpec(keyCode: UInt16(kVK_ANSI_A), modifiers: [.shift])
+        #expect(shiftOnly.validateForAppBinding() != nil)
+
+        let reserved = HotkeySpec.launcherToggle
+        #expect(reserved.validateForAppBinding() != nil)
+
+        let pureModifier = HotkeySpec(keyCode: UInt16(kVK_Command), modifiers: [.command])
+        #expect(pureModifier.validateForAppBinding() != nil)
+    }
+
+    @Test("Persists, reassigns on conflict, and removes per-app shortcuts in SQLite")
+    func shortcutPersistenceAndConflicts() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let optionT = HotkeySpec(keyCode: UInt16(kVK_ANSI_T), modifiers: [.option])
+        let cmdShiftS = HotkeySpec(keyCode: UInt16(kVK_ANSI_S), modifiers: [.command, .shift])
+
+        let initialDisplaced = try db.saveAppShortcut(appKey: "com.apple.Terminal", spec: optionT)
+        #expect(initialDisplaced == nil)
+
+        // Assigning the exact same shortcut to Safari displaces Terminal cleanly.
+        let displaced = try db.saveAppShortcut(appKey: "com.apple.Safari", spec: optionT)
+        #expect(displaced == "com.apple.Terminal")
+
+        let allAfterConflict = try db.fetchAllAppShortcuts()
+        #expect(allAfterConflict.count == 1)
+        #expect(allAfterConflict["com.apple.Safari"]?.spec == optionT)
+        #expect(allAfterConflict["com.apple.Terminal"] == nil)
+
+        // Updating Safari's shortcut and removing it works cleanly.
+        try db.saveAppShortcut(appKey: "com.apple.Safari", spec: cmdShiftS)
+        #expect(try db.fetchAllAppShortcuts()["com.apple.Safari"]?.spec == cmdShiftS)
+
+        try db.removeAppShortcut(forAppKey: "com.apple.Safari")
+        #expect(try db.fetchAllAppShortcuts().isEmpty)
+    }
+}

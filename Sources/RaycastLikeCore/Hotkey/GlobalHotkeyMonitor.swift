@@ -1,0 +1,222 @@
+import ApplicationServices
+import Carbon
+import Foundation
+
+/// Intercepts global keyboard shortcuts using a single `CGEventTap` at the session head:
+/// 1. The reserved `Cmd + Space` launcher toggle (swallowed so Spotlight does not appear).
+/// 2. User-configured per-app shortcuts persisted in SQLite.
+///
+/// Requires Accessibility permission (`AXIsProcessTrusted`). If permission is not yet granted,
+/// this monitor polls at a low interval and activates the tap automatically the moment access is allowed.
+public final class GlobalHotkeyMonitor: @unchecked Sendable {
+    private let onTrigger: @MainActor @Sendable () -> Void
+    private let onAppShortcut: (@MainActor @Sendable (String) -> Void)?
+    private let onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)?
+
+    private let stateLock = NSLock()
+    private var appShortcutsBySpec: [HotkeySpec: String] = [:]
+    private var recordingSuspended = false
+    private var swallowedKeyUpCodes = Set<UInt16>()
+
+    private var eventTap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private var retryTimer: Timer?
+    private var lastReportedTrustState: Bool?
+
+    public init(
+        onTrigger: @escaping @MainActor @Sendable () -> Void,
+        onAppShortcut: (@MainActor @Sendable (String) -> Void)? = nil,
+        onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)? = nil
+    ) {
+        self.onTrigger = onTrigger
+        self.onAppShortcut = onAppShortcut
+        self.onPermissionChanged = onPermissionChanged
+    }
+
+    /// Replaces the active per-app global shortcut table atomically.
+    public func setAppShortcuts(_ records: [String: AppShortcutRecord]) {
+        var mapping: [HotkeySpec: String] = [:]
+        mapping.reserveCapacity(records.count)
+        for (appKey, record) in records {
+            mapping[record.spec] = appKey
+        }
+        stateLock.lock()
+        appShortcutsBySpec = mapping
+        stateLock.unlock()
+    }
+
+    /// Temporarily suspends custom app shortcuts (while keeping `Cmd + Space` or shortcut recording
+    /// clean) so pressing an existing app shortcut inside the recorder reassigns it instead of launching.
+    public func setRecordingSuspended(_ suspended: Bool) {
+        stateLock.lock()
+        recordingSuspended = suspended
+        stateLock.unlock()
+    }
+
+    deinit {
+        stop()
+    }
+
+    /// Returns whether the process currently holds macOS Accessibility trust.
+    public static func isAccessibilityTrusted(promptIfNeeded: Bool = false) -> Bool {
+        let key = "AXTrustedCheckOptionPrompt" as CFString
+        let options = [key: promptIfNeeded ? kCFBooleanTrue! : kCFBooleanFalse!] as CFDictionary
+        return AXIsProcessTrustedWithOptions(options)
+    }
+
+    /// Starts monitoring for `Cmd + Space`. Prompts for Accessibility if `promptIfNeeded` is true.
+    @MainActor
+    public func start(promptIfNeeded: Bool = true) {
+        let trusted = Self.isAccessibilityTrusted(promptIfNeeded: promptIfNeeded)
+        reportPermissionIfChanged(trusted)
+
+        if installEventTap() {
+            stopRetryTimer()
+            return
+        }
+
+        startRetryTimer()
+    }
+
+    /// Tears down the active `CGEventTap` and any pending permission retry timer.
+    public func stop() {
+        stopRetryTimer()
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            runLoopSource = nil
+        }
+        if let tap = eventTap {
+            CFMachPortInvalidate(tap)
+            eventTap = nil
+        }
+    }
+
+    @MainActor
+    private func startRetryTimer() {
+        guard retryTimer == nil else { return }
+        retryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let trusted = Self.isAccessibilityTrusted(promptIfNeeded: false)
+                self.reportPermissionIfChanged(trusted)
+                if trusted && self.installEventTap() {
+                    self.stopRetryTimer()
+                }
+            }
+        }
+    }
+
+    private func stopRetryTimer() {
+        retryTimer?.invalidate()
+        retryTimer = nil
+    }
+
+    @MainActor
+    private func reportPermissionIfChanged(_ trusted: Bool) {
+        guard lastReportedTrustState != trusted else { return }
+        lastReportedTrustState = trusted
+        onPermissionChanged?(trusted)
+    }
+
+    @MainActor
+    @discardableResult
+    private func installEventTap() -> Bool {
+        if eventTap != nil { return true }
+
+        let eventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: CGEventMask(eventMask),
+            callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
+                guard let refcon else { return Unmanaged.passUnretained(event) }
+                let monitor = Unmanaged<GlobalHotkeyMonitor>.fromOpaque(refcon).takeUnretainedValue()
+                return monitor.handleCGEvent(type: type, event: event)
+            },
+            userInfo: userInfo
+        ) else {
+            return false
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+
+        self.eventTap = tap
+        self.runLoopSource = source
+        reportPermissionIfChanged(true)
+        return true
+    }
+
+    private func handleCGEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap = eventTap {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        let rawKeyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        guard rawKeyCode >= 0 && rawKeyCode <= Int64(UInt16.max) else {
+            return Unmanaged.passUnretained(event)
+        }
+        let keyCode = UInt16(rawKeyCode)
+
+        if type == .keyUp {
+            stateLock.lock()
+            let shouldSwallow = swallowedKeyUpCodes.remove(keyCode) != nil
+            stateLock.unlock()
+            return shouldSwallow ? nil : Unmanaged.passUnretained(event)
+        }
+
+        guard type == .keyDown else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let pressedSpec = HotkeySpec(
+            keyCode: keyCode,
+            modifiers: HotkeyModifiers(cgFlags: event.flags)
+        )
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+
+        if pressedSpec == HotkeySpec.launcherToggle {
+            stateLock.lock()
+            swallowedKeyUpCodes.insert(keyCode)
+            stateLock.unlock()
+
+            if !isRepeat {
+                let trigger = onTrigger
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        trigger()
+                    }
+                }
+            }
+            return nil
+        }
+
+        stateLock.lock()
+        let suspended = recordingSuspended
+        let matchedAppKey = suspended ? nil : appShortcutsBySpec[pressedSpec]
+        if matchedAppKey != nil {
+            swallowedKeyUpCodes.insert(keyCode)
+        }
+        stateLock.unlock()
+
+        if let appKey = matchedAppKey {
+            if !isRepeat, let handler = onAppShortcut {
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        handler(appKey)
+                    }
+                }
+            }
+            return nil
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+}

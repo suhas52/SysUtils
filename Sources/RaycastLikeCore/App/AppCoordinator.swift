@@ -1,0 +1,273 @@
+import AppKit
+
+/// Top-level application coordinator wiring database persistence, app indexing,
+/// expression/currency evaluation, global `Cmd + Space` hotkey interception, and UI presentation.
+@MainActor
+public final class AppCoordinator: NSObject, NSApplicationDelegate {
+    private var database: DatabaseManager!
+    private var appIndexer: AppIndexer!
+    private var currencyService: CurrencyService!
+    private var evaluator: ExpressionEvaluator!
+    private var searchEngine: SearchEngine!
+
+    private var panel: LauncherPanel!
+    private var viewController: LauncherViewController!
+    private var hotkeyMonitor: GlobalHotkeyMonitor!
+    private var menuBarController: MenuBarController!
+
+    private var previousFrontmostApp: NSRunningApplication?
+    private var appShortcutsByKey: [String: AppShortcutRecord] = [:]
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+
+        do {
+            database = try DatabaseManager()
+        } catch {
+            NSLog("RaycastLike failed to open SQLite database, falling back to in-memory DB: \(error)")
+            database = try! DatabaseManager(inMemory: true)
+        }
+
+        appIndexer = AppIndexer()
+        _ = appIndexer.refresh()
+
+        currencyService = CurrencyService(database: database)
+        currencyService.refreshIfNeeded()
+
+        evaluator = ExpressionEvaluator(currencyService: currencyService)
+        searchEngine = SearchEngine(
+            appIndexer: appIndexer,
+            database: database,
+            evaluator: evaluator
+        )
+
+        setupPanel()
+        setupMenuBar()
+        setupHotkeyMonitor()
+        reloadAppShortcuts()
+
+        appIndexer.onAppsChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.panel.isVisible else { return }
+                self.viewController.reloadResults(resetSelection: false)
+            }
+        }
+        appIndexer.startWatching()
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        hotkeyMonitor?.stop()
+        appIndexer?.stopWatching()
+    }
+
+    // MARK: - Setup
+
+    private func setupPanel() {
+        let initialRect = NSRect(x: 0, y: 0, width: 680, height: 470)
+        panel = LauncherPanel(contentRect: initialRect)
+
+        viewController = LauncherViewController(
+            searchEngine: searchEngine,
+            shortcutForApp: { [weak self] app in
+                self?.appShortcutsByKey[app.appKey]?.spec
+            },
+            onActivateResult: { [weak self] result, query in
+                self?.activateResult(result, query: query)
+            },
+            onSaveAppShortcut: { [weak self] app, spec in
+                self?.saveShortcut(spec, for: app)
+            },
+            onRemoveAppShortcut: { [weak self] app in
+                self?.removeShortcut(for: app)
+            },
+            onRevealApp: { [weak self] app in
+                self?.hidePanel(restorePreviousApp: false)
+                NSWorkspace.shared.activateFileViewerSelecting([app.url])
+            },
+            onCopyText: { [weak self] text, feedback in
+                self?.copyToClipboard(text, feedback: feedback)
+            },
+            onRecordingStateChanged: { [weak self] isRecording in
+                self?.hotkeyMonitor.setRecordingSuspended(isRecording)
+            },
+            onDismissRequested: { [weak self] in
+                self?.hidePanel(restorePreviousApp: true)
+            },
+            onRequestAccessibility: { [weak self] in
+                self?.promptForAccessibility()
+            }
+        )
+
+        panel.contentViewController = viewController
+        panel.onPerformKeyEquivalent = { [weak self] event in
+            self?.viewController.handleKeyEquivalent(event) ?? false
+        }
+        panel.onResignKey = { [weak self] in
+            self?.hidePanel(restorePreviousApp: false)
+        }
+    }
+
+    private func setupMenuBar() {
+        menuBarController = MenuBarController(
+            onOpenLauncher: { [weak self] in
+                self?.showPanel()
+            },
+            onRefreshApps: { [weak self] in
+                _ = self?.appIndexer.refresh()
+                self?.viewController.reloadResults(resetSelection: false)
+            },
+            onRequestAccessibility: { [weak self] in
+                self?.promptForAccessibility()
+            }
+        )
+    }
+
+    private func setupHotkeyMonitor() {
+        hotkeyMonitor = GlobalHotkeyMonitor(
+            onTrigger: { [weak self] in
+                self?.togglePanel()
+            },
+            onAppShortcut: { [weak self] appKey in
+                self?.launchAppByKey(appKey)
+            },
+            onPermissionChanged: { [weak self] granted in
+                self?.viewController.setAccessibilityGranted(granted)
+                self?.menuBarController.setAccessibilityGranted(granted)
+            }
+        )
+        hotkeyMonitor.start(promptIfNeeded: true)
+    }
+
+    // MARK: - Panel Presentation
+
+    public func togglePanel() {
+        if panel.isVisible && panel.isKeyWindow {
+            hidePanel(restorePreviousApp: true)
+        } else {
+            showPanel()
+        }
+    }
+
+    public func showPanel() {
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousFrontmostApp = front
+        }
+
+        // Refresh currency rates lazily if stale (>12h) without blocking UI.
+        currencyService.refreshIfNeeded()
+
+        positionPanelOnActiveScreen()
+        viewController.setAccessibilityGranted(GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false))
+        viewController.prepareForPresentation(preserveQuery: false)
+
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        viewController.focusSearchInput()
+    }
+
+    public func hidePanel(restorePreviousApp: Bool) {
+        guard panel.isVisible else { return }
+        viewController.dismissTransientOverlays()
+        panel.orderOut(nil)
+        if restorePreviousApp, let previous = previousFrontmostApp, !previous.isTerminated {
+            previous.activate()
+        }
+        previousFrontmostApp = nil
+    }
+
+    private func positionPanelOnActiveScreen() {
+        let mouseLocation = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouseLocation, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+
+        guard let screen else { return }
+        let visibleFrame = screen.visibleFrame
+        let panelSize = panel.frame.size
+        let x = visibleFrame.midX - (panelSize.width / 2.0)
+        // Position slightly above vertical center (Spotlight/Raycast style).
+        let y = visibleFrame.midY - (panelSize.height / 2.0) + (visibleFrame.height * 0.12)
+        panel.setFrameOrigin(NSPoint(x: round(x), y: round(y)))
+    }
+
+    // MARK: - Result Execution & Permissions
+
+    private func activateResult(_ result: SearchResult, query: String) {
+        switch result {
+        case .application(let app, _, _, _):
+            launchApp(app, query: query)
+
+        case .evaluation(let eval):
+            copyToClipboard(eval.copyValue, feedback: "Copied \(eval.copyValue)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.hidePanel(restorePreviousApp: true)
+            }
+        }
+    }
+
+    private func launchApp(_ app: AppEntry, query: String) {
+        try? database.recordAppLaunch(
+            appKey: app.appKey,
+            bundleID: app.bundleID,
+            appPath: app.path,
+            query: query
+        )
+        hidePanel(restorePreviousApp: false)
+        appIndexer.launch(app)
+    }
+
+    private func launchAppByKey(_ appKey: String) {
+        guard let app = appIndexer.currentApps().first(where: { $0.appKey == appKey }) else { return }
+        launchApp(app, query: "")
+    }
+
+    private func copyToClipboard(_ value: String, feedback: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(value, forType: .string)
+        viewController.showTransientFeedback(feedback)
+    }
+
+    private func reloadAppShortcuts() {
+        let records = (try? database.fetchAllAppShortcuts()) ?? [:]
+        appShortcutsByKey = records
+        hotkeyMonitor?.setAppShortcuts(records)
+    }
+
+    private func saveShortcut(_ spec: HotkeySpec, for app: AppEntry) {
+        do {
+            let displacedKey = try database.saveAppShortcut(appKey: app.appKey, spec: spec)
+            reloadAppShortcuts()
+            if let displacedKey,
+               let displacedApp = appIndexer.currentApps().first(where: { $0.appKey == displacedKey }) {
+                viewController.showTransientFeedback("Set \(spec.displayString) (moved from \(displacedApp.name))")
+            } else {
+                viewController.showTransientFeedback("Shortcut \(spec.displayString) saved")
+            }
+        } catch {
+            viewController.showTransientFeedback("Failed to save shortcut")
+        }
+    }
+
+    private func removeShortcut(for app: AppEntry) {
+        do {
+            try database.removeAppShortcut(forAppKey: app.appKey)
+            reloadAppShortcuts()
+            viewController.showTransientFeedback("Shortcut removed")
+        } catch {
+            viewController.showTransientFeedback("Failed to remove shortcut")
+        }
+    }
+
+    private func promptForAccessibility() {
+        let trusted = GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: true)
+        viewController.setAccessibilityGranted(trusted)
+        menuBarController.setAccessibilityGranted(trusted)
+
+        if !trusted,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
