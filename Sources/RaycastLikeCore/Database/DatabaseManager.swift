@@ -430,6 +430,248 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    // MARK: - Clipboard History
+
+    /// Inserts a new clipboard entry or refreshes `created_at` when an identical `contentHash`
+    /// already exists, preserving pin state. Returns the stored entry and any orphaned managed
+    /// media filenames pruned beyond `maxUnpinnedCount`.
+    @discardableResult
+    public func upsertClipboardEntry(
+        kind: ClipboardItemKind,
+        contentHash: String,
+        textContent: String? = nil,
+        filePaths: [String] = [],
+        mediaFileName: String? = nil,
+        sourceAppName: String? = nil,
+        byteSize: Int64? = nil,
+        pixelSize: String? = nil,
+        createdAt: Date = Date(),
+        maxUnpinnedCount: Int = 500
+    ) throws -> (entry: ClipboardEntry, prunedMediaFiles: [String]) {
+        let timestamp = createdAt.timeIntervalSince1970
+        let filePathsJSON: String?
+        if filePaths.isEmpty {
+            filePathsJSON = nil
+        } else {
+            let data = try JSONEncoder().encode(filePaths)
+            filePathsJSON = String(data: data, encoding: .utf8)
+        }
+
+        return try queue.sync {
+            try executeLocked("BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                let upsertSQL = """
+                INSERT INTO clipboard_entries (
+                    kind, content_hash, text_content, file_paths_json, media_file_name,
+                    source_app_name, byte_size, pixel_size, is_pinned, pinned_at, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
+                ON CONFLICT(content_hash) DO UPDATE SET
+                    kind = excluded.kind,
+                    text_content = excluded.text_content,
+                    file_paths_json = excluded.file_paths_json,
+                    media_file_name = COALESCE(clipboard_entries.media_file_name, excluded.media_file_name),
+                    source_app_name = COALESCE(excluded.source_app_name, clipboard_entries.source_app_name),
+                    byte_size = COALESCE(excluded.byte_size, clipboard_entries.byte_size),
+                    pixel_size = COALESCE(excluded.pixel_size, clipboard_entries.pixel_size),
+                    created_at = excluded.created_at;
+                """
+                try withStatementLocked(upsertSQL) { stmt in
+                    bindText(stmt, index: 1, value: kind.rawValue)
+                    bindText(stmt, index: 2, value: contentHash)
+                    bindOptionalText(stmt, index: 3, value: textContent)
+                    bindOptionalText(stmt, index: 4, value: filePathsJSON)
+                    bindOptionalText(stmt, index: 5, value: mediaFileName)
+                    bindOptionalText(stmt, index: 6, value: sourceAppName)
+                    bindOptionalInt64(stmt, index: 7, value: byteSize)
+                    bindOptionalText(stmt, index: 8, value: pixelSize)
+                    sqlite3_bind_double(stmt, 9, timestamp)
+                    try stepDoneLocked(stmt)
+                }
+
+                let selectSQL = """
+                SELECT id, kind, content_hash, text_content, file_paths_json, media_file_name,
+                       source_app_name, byte_size, pixel_size, is_pinned, pinned_at, created_at
+                FROM clipboard_entries
+                WHERE content_hash = ?
+                LIMIT 1;
+                """
+                var inserted: ClipboardEntry?
+                try withStatementLocked(selectSQL) { stmt in
+                    bindText(stmt, index: 1, value: contentHash)
+                    if sqlite3_step(stmt) == SQLITE_ROW {
+                        inserted = decodeClipboardRow(stmt)
+                    }
+                }
+
+                var prunedMedia: [String] = []
+                if maxUnpinnedCount > 0 {
+                    let findPruneSQL = """
+                    SELECT id, media_file_name FROM clipboard_entries
+                    WHERE is_pinned = 0
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT -1 OFFSET ?;
+                    """
+                    var pruneIDs: [Int64] = []
+                    try withStatementLocked(findPruneSQL) { stmt in
+                        sqlite3_bind_int64(stmt, 1, Int64(maxUnpinnedCount))
+                        while sqlite3_step(stmt) == SQLITE_ROW {
+                            pruneIDs.append(sqlite3_column_int64(stmt, 0))
+                            if let media = columnText(stmt, index: 1) {
+                                prunedMedia.append(media)
+                            }
+                        }
+                    }
+
+                    if !pruneIDs.isEmpty {
+                        let deleteSQL = "DELETE FROM clipboard_entries WHERE id = ?;"
+                        try withStatementLocked(deleteSQL) { stmt in
+                            for pruneID in pruneIDs {
+                                sqlite3_reset(stmt)
+                                sqlite3_clear_bindings(stmt)
+                                sqlite3_bind_int64(stmt, 1, pruneID)
+                                try stepDoneLocked(stmt)
+                            }
+                        }
+                    }
+                }
+
+                try executeLocked("COMMIT;")
+                guard let entry = inserted else {
+                    throw DatabaseError.stepFailed("Failed to read back inserted clipboard entry")
+                }
+                return (entry, prunedMedia)
+            } catch {
+                try? executeLocked("ROLLBACK;")
+                throw error
+            }
+        }
+    }
+
+    /// Fetches clipboard history ordered with pinned items first, followed by newest entries.
+    public func fetchClipboardEntries(limit: Int = 500) throws -> [ClipboardEntry] {
+        try queue.sync {
+            let sql = """
+            SELECT id, kind, content_hash, text_content, file_paths_json, media_file_name,
+                   source_app_name, byte_size, pixel_size, is_pinned, pinned_at, created_at
+            FROM clipboard_entries
+            ORDER BY is_pinned DESC, pinned_at DESC, created_at DESC, id DESC
+            LIMIT ?;
+            """
+            var entries: [ClipboardEntry] = []
+            try withStatementLocked(sql) { stmt in
+                sqlite3_bind_int64(stmt, 1, Int64(limit))
+                while true {
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_ROW {
+                        if let entry = decodeClipboardRow(stmt) {
+                            entries.append(entry)
+                        }
+                    } else if rc == SQLITE_DONE {
+                        break
+                    } else {
+                        throw DatabaseError.stepFailed(lastErrorMessageLocked())
+                    }
+                }
+            }
+            return entries
+        }
+    }
+
+    /// Updates pin status for a clipboard entry.
+    public func setClipboardEntryPinned(id: Int64, isPinned: Bool, at date: Date = Date()) throws {
+        try queue.sync {
+            let sql = """
+            UPDATE clipboard_entries
+            SET is_pinned = ?, pinned_at = ?
+            WHERE id = ?;
+            """
+            try withStatementLocked(sql) { stmt in
+                sqlite3_bind_int64(stmt, 1, isPinned ? 1 : 0)
+                if isPinned {
+                    sqlite3_bind_double(stmt, 2, date.timeIntervalSince1970)
+                } else {
+                    sqlite3_bind_null(stmt, 2)
+                }
+                sqlite3_bind_int64(stmt, 3, id)
+                try stepDoneLocked(stmt)
+            }
+        }
+    }
+
+    /// Deletes a clipboard entry by `id`, returning its managed `mediaFileName` (if any) for cleanup.
+    @discardableResult
+    public func deleteClipboardEntry(id: Int64) throws -> String? {
+        try queue.sync {
+            try executeLocked("BEGIN IMMEDIATE TRANSACTION;")
+            do {
+                var mediaFileName: String?
+                let findSQL = "SELECT media_file_name FROM clipboard_entries WHERE id = ? LIMIT 1;"
+                try withStatementLocked(findSQL) { stmt in
+                    sqlite3_bind_int64(stmt, 1, id)
+                    if sqlite3_step(stmt) == SQLITE_ROW {
+                        mediaFileName = columnText(stmt, index: 0)
+                    }
+                }
+
+                let deleteSQL = "DELETE FROM clipboard_entries WHERE id = ?;"
+                try withStatementLocked(deleteSQL) { stmt in
+                    sqlite3_bind_int64(stmt, 1, id)
+                    try stepDoneLocked(stmt)
+                }
+
+                try executeLocked("COMMIT;")
+                return mediaFileName
+            } catch {
+                try? executeLocked("ROLLBACK;")
+                throw error
+            }
+        }
+    }
+
+    private func decodeClipboardRow(_ stmt: OpaquePointer) -> ClipboardEntry? {
+        let id = sqlite3_column_int64(stmt, 0)
+        guard let kindRaw = columnText(stmt, index: 1),
+              let kind = ClipboardItemKind(rawValue: kindRaw),
+              let contentHash = columnText(stmt, index: 2) else {
+            return nil
+        }
+
+        let textContent = columnText(stmt, index: 3)
+        let filePaths: [String]
+        if let json = columnText(stmt, index: 4),
+           let data = json.data(using: .utf8),
+           let decoded = try? JSONDecoder().decode([String].self, from: data) {
+            filePaths = decoded
+        } else {
+            filePaths = []
+        }
+        let mediaFileName = columnText(stmt, index: 5)
+        let sourceAppName = columnText(stmt, index: 6)
+        let byteSize: Int64? = sqlite3_column_type(stmt, 7) == SQLITE_NULL ? nil : sqlite3_column_int64(stmt, 7)
+        let pixelSize = columnText(stmt, index: 8)
+        let isPinned = sqlite3_column_int64(stmt, 9) != 0
+        let pinnedAt: Date? = sqlite3_column_type(stmt, 10) == SQLITE_NULL
+            ? nil
+            : Date(timeIntervalSince1970: sqlite3_column_double(stmt, 10))
+        let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 11))
+
+        return ClipboardEntry(
+            id: id,
+            kind: kind,
+            contentHash: contentHash,
+            textContent: textContent,
+            filePaths: filePaths,
+            mediaFileName: mediaFileName,
+            sourceAppName: sourceAppName,
+            byteSize: byteSize,
+            pixelSize: pixelSize,
+            isPinned: isPinned,
+            pinnedAt: pinnedAt,
+            createdAt: createdAt
+        )
+    }
+
     // MARK: - Internal Helpers
 
     private static func normalizeQuery(_ raw: String) -> String {
@@ -485,6 +727,24 @@ public final class DatabaseManager: @unchecked Sendable {
 
         CREATE UNIQUE INDEX IF NOT EXISTS idx_app_shortcuts_combo
             ON app_shortcuts (key_code, modifiers);
+
+        CREATE TABLE IF NOT EXISTS clipboard_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            content_hash TEXT NOT NULL UNIQUE,
+            text_content TEXT,
+            file_paths_json TEXT,
+            media_file_name TEXT,
+            source_app_name TEXT,
+            byte_size INTEGER,
+            pixel_size TEXT,
+            is_pinned INTEGER NOT NULL DEFAULT 0,
+            pinned_at REAL,
+            created_at REAL NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_clipboard_order
+            ON clipboard_entries (is_pinned DESC, pinned_at DESC, created_at DESC);
         """
         try executeLocked(schemaSQL)
     }
@@ -524,6 +784,14 @@ public final class DatabaseManager: @unchecked Sendable {
     private func bindOptionalText(_ stmt: OpaquePointer, index: Int32, value: String?) {
         if let value {
             bindText(stmt, index: index, value: value)
+        } else {
+            sqlite3_bind_null(stmt, index)
+        }
+    }
+
+    private func bindOptionalInt64(_ stmt: OpaquePointer, index: Int32, value: Int64?) {
+        if let value {
+            sqlite3_bind_int64(stmt, index, value)
         } else {
             sqlite3_bind_null(stmt, index)
         }

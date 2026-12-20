@@ -1,10 +1,18 @@
 import AppKit
+import Carbon
+
+/// Active presentation mode for the unified launcher panel.
+public enum LauncherMode: Sendable, Equatable {
+    case launcher
+    case clipboard
+}
 
 /// Main launcher view controller hosting the search input, optional permission banner,
-/// keyboard-navigable results list, and status footer.
+/// keyboard-navigable results list, `Cmd + K` actions menu, shortcut recorder, and clipboard preview.
 @MainActor
 public final class LauncherViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private let searchEngine: SearchEngine
+    private let clipboardMediaDirectory: URL
     private let onActivateResult: (SearchResult, String) -> Void
     private let onDismissRequested: () -> Void
     private let onRequestAccessibility: () -> Void
@@ -13,6 +21,9 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     private let onRemoveAppShortcut: (AppEntry) -> Void
     private let onRevealApp: (AppEntry) -> Void
     private let onCopyText: (String, String) -> Void
+    private let onTogglePinClipboardEntry: (ClipboardEntry) -> Void
+    private let onDeleteClipboardEntry: (ClipboardEntry) -> Void
+    private let onShareClipboardEntry: (ClipboardEntry, NSView) -> Void
     private let onRecordingStateChanged: (Bool) -> Void
 
     private let visualEffectView = NSVisualEffectView()
@@ -34,30 +45,40 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
 
     private let actionsMenuOverlay = ActionsMenuOverlay()
     private let shortcutRecorderOverlay = ShortcutRecorderOverlay()
+    private let clipboardPreviewOverlay = ClipboardPreviewOverlay()
 
+    public private(set) var mode: LauncherMode = .launcher
     private var results: [SearchResult] = []
     private var accessibilityGranted = true
     private var feedbackClearWorkItem: DispatchWorkItem?
 
     public init(
         searchEngine: SearchEngine,
+        clipboardMediaDirectory: URL,
         shortcutForApp: @escaping (AppEntry) -> HotkeySpec?,
         onActivateResult: @escaping (SearchResult, String) -> Void,
         onSaveAppShortcut: @escaping (AppEntry, HotkeySpec) -> Void,
         onRemoveAppShortcut: @escaping (AppEntry) -> Void,
         onRevealApp: @escaping (AppEntry) -> Void,
         onCopyText: @escaping (String, String) -> Void,
+        onTogglePinClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        onDeleteClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        onShareClipboardEntry: @escaping (ClipboardEntry, NSView) -> Void,
         onRecordingStateChanged: @escaping (Bool) -> Void,
         onDismissRequested: @escaping () -> Void,
         onRequestAccessibility: @escaping () -> Void
     ) {
         self.searchEngine = searchEngine
+        self.clipboardMediaDirectory = clipboardMediaDirectory
         self.shortcutForApp = shortcutForApp
         self.onActivateResult = onActivateResult
         self.onSaveAppShortcut = onSaveAppShortcut
         self.onRemoveAppShortcut = onRemoveAppShortcut
         self.onRevealApp = onRevealApp
         self.onCopyText = onCopyText
+        self.onTogglePinClipboardEntry = onTogglePinClipboardEntry
+        self.onDeleteClipboardEntry = onDeleteClipboardEntry
+        self.onShareClipboardEntry = onShareClipboardEntry
         self.onRecordingStateChanged = onRecordingStateChanged
         self.onDismissRequested = onDismissRequested
         self.onRequestAccessibility = onRequestAccessibility
@@ -76,9 +97,11 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         reloadResults(resetSelection: true)
     }
 
-    /// Clears the query (unless `preserveQuery` is true), dismisses any transient overlays,
-    /// reloads ranked results, and ensures the search input becomes first responder immediately.
-    public func prepareForPresentation(preserveQuery: Bool = false) {
+    /// Switches into `mode`, clears the query (unless `preserveQuery` is true), dismisses transient
+    /// overlays, reloads ranked results, and ensures the search input becomes first responder immediately.
+    public func prepareForPresentation(mode: LauncherMode, preserveQuery: Bool = false) {
+        self.mode = mode
+        applyModeChrome()
         dismissTransientOverlays()
         if !preserveQuery {
             searchField.stringValue = ""
@@ -87,16 +110,18 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         focusSearchInput()
     }
 
-    /// Closes any open `Cmd + K` actions menu or shortcut recorder and restores hotkey monitoring.
+    /// Closes any open `Cmd + K` actions menu, preview overlay, or shortcut recorder.
     public func dismissTransientOverlays() {
         actionsMenuOverlay.dismiss(notify: false)
+        clipboardPreviewOverlay.dismiss(notify: false)
         if !shortcutRecorderOverlay.isHidden {
             shortcutRecorderOverlay.dismiss()
         }
         onRecordingStateChanged(false)
     }
 
-    /// Handles window-level key equivalents such as `Cmd + K` to toggle the Actions menu.
+    /// Handles window-level key equivalents such as `Cmd + K` (Actions), `Cmd + Y` (Preview),
+    /// and `Cmd + P` (Pin).
     public func handleKeyEquivalent(_ event: NSEvent) -> Bool {
         // While recording a global shortcut, let the recorder capture any key combination untouched.
         guard shortcutRecorderOverlay.isHidden else { return false }
@@ -105,9 +130,30 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             keyCode: event.keyCode,
             modifiers: HotkeyModifiers(nsFlags: event.modifierFlags)
         )
+
+        if !clipboardPreviewOverlay.isHidden {
+            if pressed == HotkeySpec.togglePreview || (event.keyCode == UInt16(kVK_Escape) && pressed.modifiers.isEmpty) {
+                clipboardPreviewOverlay.dismiss(notify: true)
+                return true
+            }
+            return false
+        }
+
         if pressed == HotkeySpec.openActionsMenu {
             toggleActionsMenu()
             return true
+        }
+
+        if mode == .clipboard {
+            if pressed == HotkeySpec.togglePreview {
+                togglePreviewForSelectedClipboardEntry()
+                return true
+            }
+            if pressed == HotkeySpec.togglePin, case .clipboard(let entry, _) = selectedResult() {
+                onTogglePinClipboardEntry(entry)
+                reloadResults(resetSelection: false)
+                return true
+            }
         }
         return false
     }
@@ -127,7 +173,12 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             ? results[tableView.selectedRow].id
             : nil
 
-        results = searchEngine.search(query: searchField.stringValue)
+        switch mode {
+        case .launcher:
+            results = searchEngine.search(query: searchField.stringValue)
+        case .clipboard:
+            results = searchEngine.searchClipboard(query: searchField.stringValue)
+        }
         tableView.reloadData()
 
         emptyStateLabel.isHidden = !results.isEmpty
@@ -137,9 +188,35 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             tableView.deselectAll(nil)
         } else if let previousID, let restoredIndex = results.firstIndex(where: { $0.id == previousID }) {
             selectRow(restoredIndex)
+        } else if mode == .clipboard && searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let entries: [ClipboardEntry] = results.compactMap {
+                if case .clipboard(let entry, _) = $0 { return entry }
+                return nil
+            }
+            selectRow(ClipboardEntry.defaultSelectionIndex(in: entries) ?? 0)
         } else {
             selectRow(0)
         }
+    }
+
+    private func applyModeChrome() {
+        let symbolName: String
+        switch mode {
+        case .launcher:
+            symbolName = "magnifyingglass"
+            searchField.placeholderString = "Search apps, calculate, or convert units & currencies..."
+            emptyStateLabel.stringValue = "No matching apps or expressions"
+            footerLabel.stringValue = "↑↓ Navigate · ↩ Open / Copy · ⎋ Close"
+        case .clipboard:
+            symbolName = "doc.on.clipboard"
+            searchField.placeholderString = "Search clipboard history (text, images, videos, files)..."
+            emptyStateLabel.stringValue = "No clipboard history yet"
+            footerLabel.stringValue = "↑↓ Navigate · ↩ Paste · ⌘Y Preview · ⌘P Pin · ⎋ Close"
+        }
+
+        let config = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
+        searchIconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Search")?
+            .withSymbolConfiguration(config)
     }
 
     /// Updates visibility of the Accessibility permission prompt banner.
@@ -300,6 +377,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         visualEffectView.addSubview(footerView)
         visualEffectView.addSubview(actionsMenuOverlay)
         visualEffectView.addSubview(shortcutRecorderOverlay)
+        visualEffectView.addSubview(clipboardPreviewOverlay)
 
         NSLayoutConstraint.activate([
             searchContainer.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
@@ -368,7 +446,12 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             shortcutRecorderOverlay.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
             shortcutRecorderOverlay.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
             shortcutRecorderOverlay.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
-            shortcutRecorderOverlay.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor)
+            shortcutRecorderOverlay.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor),
+
+            clipboardPreviewOverlay.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
+            clipboardPreviewOverlay.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
+            clipboardPreviewOverlay.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
+            clipboardPreviewOverlay.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor)
         ])
     }
 
@@ -383,7 +466,12 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     private func updateStatusBadge() {
         let trimmed = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            statusBadge.stringValue = "\(results.count) apps"
+            switch mode {
+            case .launcher:
+                statusBadge.stringValue = "\(results.count) apps"
+            case .clipboard:
+                statusBadge.stringValue = "\(results.count) items"
+            }
         } else {
             statusBadge.stringValue = "\(results.count) results"
         }
@@ -460,6 +548,27 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             },
             revealInFinder: { [weak self] app in
                 self?.onRevealApp(app)
+            },
+            pasteClipboardEntry: { [weak self] entry in
+                self?.onActivateResult(.clipboard(entry: entry, matchedIndices: []), query)
+            },
+            previewClipboardEntry: { [weak self] entry in
+                self?.presentPreview(for: entry)
+            },
+            togglePinClipboardEntry: { [weak self] entry in
+                self?.onTogglePinClipboardEntry(entry)
+                self?.reloadResults(resetSelection: false)
+                self?.focusSearchInput()
+            },
+            shareClipboardEntry: { [weak self] entry in
+                guard let self else { return }
+                let anchor = self.shareAnchorView()
+                self.onShareClipboardEntry(entry, anchor)
+            },
+            deleteClipboardEntry: { [weak self] entry in
+                self?.onDeleteClipboardEntry(entry)
+                self?.reloadResults(resetSelection: false)
+                self?.focusSearchInput()
             }
         )
 
@@ -503,6 +612,41 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
                 self.focusSearchInput()
             }
         )
+    }
+
+    private func togglePreviewForSelectedClipboardEntry() {
+        if !clipboardPreviewOverlay.isHidden {
+            clipboardPreviewOverlay.dismiss(notify: true)
+            return
+        }
+        guard case .clipboard(let entry, _) = selectedResult() else { return }
+        presentPreview(for: entry)
+    }
+
+    private func presentPreview(for entry: ClipboardEntry) {
+        actionsMenuOverlay.dismiss(notify: false)
+        clipboardPreviewOverlay.present(
+            entry: entry,
+            mediaDirectory: clipboardMediaDirectory,
+            onPaste: { [weak self] targetEntry in
+                guard let self else { return }
+                self.onActivateResult(
+                    .clipboard(entry: targetEntry, matchedIndices: []),
+                    self.searchField.stringValue
+                )
+            },
+            onDismiss: { [weak self] in
+                self?.focusSearchInput()
+            }
+        )
+    }
+
+    private func shareAnchorView() -> NSView {
+        let row = tableView.selectedRow
+        if row >= 0 && row < results.count, let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) {
+            return rowView
+        }
+        return actionsButton
     }
 
     @objc private func handleActionsButton() {
@@ -553,7 +697,11 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             activateSelectedRow()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            onDismissRequested()
+            if !clipboardPreviewOverlay.isHidden {
+                clipboardPreviewOverlay.dismiss(notify: true)
+            } else {
+                onDismissRequested()
+            }
             return true
         default:
             return false
@@ -584,6 +732,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         cell.configure(
             with: result,
             appIndexer: searchEngine.appIndexer,
+            clipboardMediaDirectory: clipboardMediaDirectory,
             shortcut: shortcut,
             isSelected: row == tableView.selectedRow
         )

@@ -62,8 +62,17 @@ public struct HotkeySpec: Sendable, Hashable {
     /// Reserved global shortcut for opening/toggling the launcher itself (`Cmd + Space`).
     public static let launcherToggle = HotkeySpec(keyCode: UInt16(kVK_Space), modifiers: .command)
 
+    /// Reserved global shortcut for opening/toggling Clipboard History (`Option + V`).
+    public static let clipboardHistory = HotkeySpec(keyCode: UInt16(kVK_ANSI_V), modifiers: .option)
+
     /// Reserved shortcut inside the launcher for opening the Actions menu (`Cmd + K`).
     public static let openActionsMenu = HotkeySpec(keyCode: UInt16(kVK_ANSI_K), modifiers: .command)
+
+    /// Shortcut inside Clipboard History to preview the selected entry (`Cmd + Y`).
+    public static let togglePreview = HotkeySpec(keyCode: UInt16(kVK_ANSI_Y), modifiers: .command)
+
+    /// Shortcut inside Clipboard History to pin/unpin the selected entry (`Cmd + P`).
+    public static let togglePin = HotkeySpec(keyCode: UInt16(kVK_ANSI_P), modifiers: .command)
 
     public init(keyCode: UInt16, modifiers: HotkeyModifiers) {
         self.keyCode = keyCode
@@ -85,6 +94,9 @@ public struct HotkeySpec: Sendable, Hashable {
         }
         if self == Self.launcherToggle {
             return "⌘Space is reserved for opening RaycastLike"
+        }
+        if self == Self.clipboardHistory {
+            return "⌥V is reserved for Clipboard History"
         }
         return nil
     }

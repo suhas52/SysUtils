@@ -40,6 +40,11 @@ public struct ActionContext {
     public let removeShortcut: (AppEntry) -> Void
     public let copyText: (String, String) -> Void
     public let revealInFinder: (AppEntry) -> Void
+    public let pasteClipboardEntry: (ClipboardEntry) -> Void
+    public let previewClipboardEntry: (ClipboardEntry) -> Void
+    public let togglePinClipboardEntry: (ClipboardEntry) -> Void
+    public let shareClipboardEntry: (ClipboardEntry) -> Void
+    public let deleteClipboardEntry: (ClipboardEntry) -> Void
 
     public init(
         appIcon: @escaping (AppEntry) -> NSImage,
@@ -48,7 +53,12 @@ public struct ActionContext {
         openShortcutRecorder: @escaping (AppEntry) -> Void,
         removeShortcut: @escaping (AppEntry) -> Void,
         copyText: @escaping (String, String) -> Void,
-        revealInFinder: @escaping (AppEntry) -> Void
+        revealInFinder: @escaping (AppEntry) -> Void,
+        pasteClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        previewClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        togglePinClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        shareClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        deleteClipboardEntry: @escaping (ClipboardEntry) -> Void
     ) {
         self.appIcon = appIcon
         self.currentShortcut = currentShortcut
@@ -57,6 +67,11 @@ public struct ActionContext {
         self.removeShortcut = removeShortcut
         self.copyText = copyText
         self.revealInFinder = revealInFinder
+        self.pasteClipboardEntry = pasteClipboardEntry
+        self.previewClipboardEntry = previewClipboardEntry
+        self.togglePinClipboardEntry = togglePinClipboardEntry
+        self.shareClipboardEntry = shareClipboardEntry
+        self.deleteClipboardEntry = deleteClipboardEntry
     }
 }
 
@@ -148,6 +163,56 @@ public enum LauncherActionBuilder {
             ]
             let icon = NSImage(systemSymbolName: "equal.square.fill", accessibilityDescription: "Calculation")
             return (eval.inputSummary, icon, items)
+
+        case .clipboard(let entry, _):
+            let pinTitle = entry.isPinned ? "Unpin Entry" : "Pin to Top"
+            let pinSymbol = entry.isPinned ? "pin.slash" : "pin"
+            let items: [LauncherAction] = [
+                LauncherAction(
+                    id: "clipboard.paste",
+                    title: "Paste",
+                    systemImage: "doc.on.clipboard",
+                    shortcutHint: "↩",
+                    perform: { context.pasteClipboardEntry(entry) }
+                ),
+                LauncherAction(
+                    id: "clipboard.preview",
+                    title: "Preview",
+                    systemImage: "eye",
+                    shortcutHint: "⌘Y",
+                    perform: { context.previewClipboardEntry(entry) }
+                ),
+                LauncherAction(
+                    id: "clipboard.pin",
+                    title: pinTitle,
+                    systemImage: pinSymbol,
+                    shortcutHint: "⌘P",
+                    perform: { context.togglePinClipboardEntry(entry) }
+                ),
+                LauncherAction(
+                    id: "clipboard.share",
+                    title: "Share…",
+                    systemImage: "square.and.arrow.up",
+                    perform: { context.shareClipboardEntry(entry) }
+                ),
+                LauncherAction(
+                    id: "clipboard.delete",
+                    title: "Delete Entry",
+                    systemImage: "trash",
+                    isDestructive: true,
+                    perform: { context.deleteClipboardEntry(entry) }
+                )
+            ]
+
+            let headerSymbol: String
+            switch entry.kind {
+            case .text: headerSymbol = "doc.text"
+            case .image: headerSymbol = "photo"
+            case .video: headerSymbol = "film"
+            case .file: headerSymbol = "doc"
+            }
+            let icon = NSImage(systemSymbolName: headerSymbol, accessibilityDescription: entry.kind.rawValue)
+            return (entry.displayTitle, icon, items)
         }
     }
 }

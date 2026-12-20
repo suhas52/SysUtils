@@ -8,18 +8,21 @@ public final class MenuBarController: NSObject {
     private let accessibilityMenuItem = NSMenuItem(title: "Accessibility: Checking...", action: nil, keyEquivalent: "")
 
     private let onOpenLauncher: () -> Void
+    private let onOpenClipboardHistory: () -> Void
     private let onRefreshApps: () -> Void
     private let onToggleHyperKey: () -> Void
     private let onRequestAccessibility: () -> Void
 
     public init(
         onOpenLauncher: @escaping () -> Void,
+        onOpenClipboardHistory: @escaping () -> Void,
         onRefreshApps: @escaping () -> Void,
         onToggleHyperKey: @escaping () -> Void,
         onRequestAccessibility: @escaping () -> Void
     ) {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.onOpenLauncher = onOpenLauncher
+        self.onOpenClipboardHistory = onOpenClipboardHistory
         self.onRefreshApps = onRefreshApps
         self.onToggleHyperKey = onToggleHyperKey
         self.onRequestAccessibility = onRequestAccessibility
@@ -50,6 +53,10 @@ public final class MenuBarController: NSObject {
         openItem.target = self
         menu.addItem(openItem)
 
+        let clipboardItem = NSMenuItem(title: "Clipboard History (⌥V)", action: #selector(handleOpenClipboard), keyEquivalent: "")
+        clipboardItem.target = self
+        menu.addItem(clipboardItem)
+
         let refreshItem = NSMenuItem(title: "Refresh Applications", action: #selector(handleRefresh), keyEquivalent: "r")
         refreshItem.target = self
         menu.addItem(refreshItem)
@@ -76,6 +83,10 @@ public final class MenuBarController: NSObject {
 
     @objc private func handleOpen() {
         onOpenLauncher()
+    }
+
+    @objc private func handleOpenClipboard() {
+        onOpenClipboardHistory()
     }
 
     @objc private func handleRefresh() {

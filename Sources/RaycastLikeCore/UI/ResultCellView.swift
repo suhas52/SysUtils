@@ -104,6 +104,7 @@ final class ResultCellView: NSTableCellView {
     func configure(
         with result: SearchResult,
         appIndexer: AppIndexer,
+        clipboardMediaDirectory: URL,
         shortcut: HotkeySpec?,
         isSelected: Bool
     ) {
@@ -182,7 +183,114 @@ final class ResultCellView: NSTableCellView {
             } else {
                 badgeLabel.stringValue = "App"
             }
+
+        case .clipboard(let entry, let matchedIndices):
+            configureClipboard(
+                entry: entry,
+                matchedIndices: matchedIndices,
+                mediaDirectory: clipboardMediaDirectory,
+                isSelected: isSelected
+            )
         }
+    }
+
+    @MainActor
+    private static let thumbnailCache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 150
+        return cache
+    }()
+
+    @MainActor
+    private func configureClipboard(
+        entry: ClipboardEntry,
+        matchedIndices: [Int],
+        mediaDirectory: URL,
+        isSelected: Bool
+    ) {
+        titleLabel.attributedStringValue = Self.highlightedTitle(
+            entry.displayTitle,
+            matchedIndices: matchedIndices
+        )
+        subtitleLabel.stringValue = entry.displaySubtitle(mediaDirectory: mediaDirectory)
+        subtitleLabel.isHidden = false
+
+        if entry.isPinned {
+            shortcutPillLabel.stringValue = "Pinned"
+            shortcutPillBox.isHidden = false
+            textTrailingToBadgeConstraint?.isActive = false
+            textTrailingToShortcutConstraint?.isActive = true
+        } else {
+            shortcutPillBox.isHidden = true
+            textTrailingToShortcutConstraint?.isActive = false
+            textTrailingToBadgeConstraint?.isActive = true
+        }
+
+        let kindLabel: String
+        switch entry.kind {
+        case .text:
+            kindLabel = "Text"
+            let config = NSImage.SymbolConfiguration(pointSize: 20, weight: .medium)
+            iconView.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: "Text")?
+                .withSymbolConfiguration(config)
+            iconView.contentTintColor = .systemBlue
+
+        case .image:
+            kindLabel = "Image"
+            if let url = entry.primaryMediaURL(mediaDirectory: mediaDirectory),
+               let thumb = Self.cachedImageThumbnail(for: url) {
+                iconView.contentTintColor = nil
+                iconView.image = thumb
+            } else {
+                let config = NSImage.SymbolConfiguration(pointSize: 20, weight: .medium)
+                iconView.image = NSImage(systemSymbolName: "photo", accessibilityDescription: "Image")?
+                    .withSymbolConfiguration(config)
+                iconView.contentTintColor = .systemTeal
+            }
+
+        case .video:
+            kindLabel = "Video"
+            let config = NSImage.SymbolConfiguration(pointSize: 20, weight: .medium)
+            iconView.image = NSImage(systemSymbolName: "film", accessibilityDescription: "Video")?
+                .withSymbolConfiguration(config)
+            iconView.contentTintColor = .systemPurple
+
+        case .file:
+            kindLabel = entry.filePaths.count > 1 ? "\(entry.filePaths.count) Files" : "File"
+            if let firstPath = entry.filePaths.first,
+               FileManager.default.fileExists(atPath: firstPath) {
+                iconView.contentTintColor = nil
+                let fileIcon = NSWorkspace.shared.icon(forFile: firstPath)
+                fileIcon.size = NSSize(width: 28, height: 28)
+                iconView.image = fileIcon
+            } else {
+                let config = NSImage.SymbolConfiguration(pointSize: 20, weight: .medium)
+                iconView.image = NSImage(systemSymbolName: "doc", accessibilityDescription: "File")?
+                    .withSymbolConfiguration(config)
+                iconView.contentTintColor = .secondaryLabelColor
+            }
+        }
+
+        badgeLabel.stringValue = isSelected ? "Paste  ↩" : kindLabel
+    }
+
+    @MainActor
+    private static func cachedImageThumbnail(for url: URL) -> NSImage? {
+        let key = url.path as NSString
+        if let cached = thumbnailCache.object(forKey: key) {
+            return cached
+        }
+        guard FileManager.default.fileExists(atPath: url.path),
+              let full = NSImage(contentsOf: url) else {
+            return nil
+        }
+        let targetSize = NSSize(width: 28, height: 28)
+        let thumb = NSImage(size: targetSize, flipped: false) { rect in
+            full.draw(in: rect)
+            return true
+        }
+        thumbnailCache.setObject(thumb, forKey: key)
+        return thumb
     }
 
     private static func highlightedTitle(_ name: String, matchedIndices: [Int]) -> NSAttributedString {

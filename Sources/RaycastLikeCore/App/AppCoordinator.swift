@@ -3,12 +3,14 @@ import AppKit
 /// Top-level application coordinator wiring database persistence, app indexing,
 /// expression/currency evaluation, global `Cmd + Space` hotkey interception, and UI presentation.
 @MainActor
-public final class AppCoordinator: NSObject, NSApplicationDelegate {
+public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingServicePickerDelegate {
     private var database: DatabaseManager!
     private var appIndexer: AppIndexer!
     private var currencyService: CurrencyService!
     private var evaluator: ExpressionEvaluator!
     private var searchEngine: SearchEngine!
+    private var clipboardMonitor: ClipboardMonitor!
+    private var clipboardMediaDirectory: URL!
 
     private var panel: LauncherPanel!
     private var viewController: LauncherViewController!
@@ -19,6 +21,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
     private var previousFrontmostApp: NSRunningApplication?
     private var appShortcutsByKey: [String: AppShortcutRecord] = [:]
     private var wakeObserver: NSObjectProtocol?
+    private var suppressAutoHide = false
 
     private static let hyperKeyPreferenceKey = "hyperKeyEnabled"
     private var isHyperKeyEnabled: Bool {
@@ -56,12 +59,24 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             evaluator: evaluator
         )
 
+        clipboardMediaDirectory = (try? ClipboardEntry.defaultMediaDirectory())
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("RaycastLikeClipboardMedia", isDirectory: true)
+        clipboardMonitor = ClipboardMonitor(
+            database: database,
+            mediaDirectory: clipboardMediaDirectory
+        )
+        clipboardMonitor.onEntriesChanged = { [weak self] in
+            guard let self, self.panel.isVisible, self.viewController.mode == .clipboard else { return }
+            self.viewController.reloadResults(resetSelection: false)
+        }
+
         hyperKeyRemapper = HyperKeyRemapper()
 
         setupPanel()
         setupMenuBar()
         setupHotkeyMonitor()
         reloadAppShortcuts()
+        clipboardMonitor.start()
 
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
@@ -89,6 +104,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         hyperKeyRemapper?.disable(synchronous: true)
         hotkeyMonitor?.stop()
+        clipboardMonitor?.stop()
         appIndexer?.stopWatching()
     }
 
@@ -100,6 +116,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
         viewController = LauncherViewController(
             searchEngine: searchEngine,
+            clipboardMediaDirectory: clipboardMediaDirectory,
             shortcutForApp: { [weak self] app in
                 self?.appShortcutsByKey[app.appKey]?.spec
             },
@@ -119,6 +136,15 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             onCopyText: { [weak self] text, feedback in
                 self?.copyToClipboard(text, feedback: feedback)
             },
+            onTogglePinClipboardEntry: { [weak self] entry in
+                self?.togglePinClipboardEntry(entry)
+            },
+            onDeleteClipboardEntry: { [weak self] entry in
+                self?.deleteClipboardEntry(entry)
+            },
+            onShareClipboardEntry: { [weak self] entry, anchorView in
+                self?.shareClipboardEntry(entry, relativeTo: anchorView)
+            },
             onRecordingStateChanged: { [weak self] isRecording in
                 self?.hotkeyMonitor.setRecordingSuspended(isRecording)
             },
@@ -135,14 +161,18 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             self?.viewController.handleKeyEquivalent(event) ?? false
         }
         panel.onResignKey = { [weak self] in
-            self?.hidePanel(restorePreviousApp: false)
+            guard let self, !self.suppressAutoHide else { return }
+            self.hidePanel(restorePreviousApp: false)
         }
     }
 
     private func setupMenuBar() {
         menuBarController = MenuBarController(
             onOpenLauncher: { [weak self] in
-                self?.showPanel()
+                self?.showPanel(mode: .launcher)
+            },
+            onOpenClipboardHistory: { [weak self] in
+                self?.showPanel(mode: .clipboard)
             },
             onRefreshApps: { [weak self] in
                 _ = self?.appIndexer.refresh()
@@ -161,7 +191,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
     private func setupHotkeyMonitor() {
         hotkeyMonitor = GlobalHotkeyMonitor(
             onTrigger: { [weak self] in
-                self?.togglePanel()
+                self?.togglePanel(mode: .launcher)
+            },
+            onClipboardTrigger: { [weak self] in
+                self?.togglePanel(mode: .clipboard)
             },
             onAppShortcut: { [weak self] appKey in
                 self?.launchAppByKey(appKey)
@@ -196,26 +229,28 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
 
     // MARK: - Panel Presentation
 
-    public func togglePanel() {
-        if panel.isVisible && panel.isKeyWindow {
+    public func togglePanel(mode: LauncherMode = .launcher) {
+        if panel.isVisible && panel.isKeyWindow && viewController.mode == mode {
             hidePanel(restorePreviousApp: true)
         } else {
-            showPanel()
+            showPanel(mode: mode)
         }
     }
 
-    public func showPanel() {
+    public func showPanel(mode: LauncherMode = .launcher) {
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
             previousFrontmostApp = front
         }
 
         // Refresh currency rates lazily if stale (>12h) without blocking UI.
-        currencyService.refreshIfNeeded()
+        if mode == .launcher {
+            currencyService.refreshIfNeeded()
+        }
 
         positionPanelOnActiveScreen()
         viewController.setAccessibilityGranted(GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false))
-        viewController.prepareForPresentation(preserveQuery: false)
+        viewController.prepareForPresentation(mode: mode, preserveQuery: false)
 
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -258,6 +293,74 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate {
             copyToClipboard(eval.copyValue, feedback: "Copied \(eval.copyValue)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.hidePanel(restorePreviousApp: true)
+            }
+
+        case .clipboard(let entry, _):
+            pasteClipboardEntry(entry)
+        }
+    }
+
+    private func pasteClipboardEntry(_ entry: ClipboardEntry) {
+        guard ClipboardPasteService.copyToPasteboard(
+            entry,
+            mediaDirectory: clipboardMediaDirectory,
+            monitor: clipboardMonitor
+        ) else {
+            viewController.showTransientFeedback("File or media missing on disk")
+            return
+        }
+
+        hidePanel(restorePreviousApp: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            ClipboardPasteService.postCommandV()
+        }
+    }
+
+    private func togglePinClipboardEntry(_ entry: ClipboardEntry) {
+        let newState = !entry.isPinned
+        do {
+            try database.setClipboardEntryPinned(id: entry.id, isPinned: newState)
+            viewController.showTransientFeedback(newState ? "Pinned to top" : "Unpinned")
+        } catch {
+            viewController.showTransientFeedback("Failed to update pin")
+        }
+    }
+
+    private func deleteClipboardEntry(_ entry: ClipboardEntry) {
+        do {
+            let mediaName = try database.deleteClipboardEntry(id: entry.id)
+            clipboardMonitor.removeManagedMediaFile(named: mediaName)
+            viewController.showTransientFeedback("Deleted entry")
+        } catch {
+            viewController.showTransientFeedback("Failed to delete entry")
+        }
+    }
+
+    private func shareClipboardEntry(_ entry: ClipboardEntry, relativeTo anchorView: NSView) {
+        let items = ClipboardPasteService.shareItems(for: entry, mediaDirectory: clipboardMediaDirectory)
+        guard !items.isEmpty else {
+            viewController.showTransientFeedback("Nothing available to share")
+            return
+        }
+
+        suppressAutoHide = true
+        let picker = NSSharingServicePicker(items: items)
+        picker.delegate = self
+        picker.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .minY)
+    }
+
+    public nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        didChoose service: NSSharingService?
+    ) {
+        let choseService = (service != nil)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.suppressAutoHide = false
+            if choseService {
+                self.hidePanel(restorePreviousApp: false)
+            } else {
+                self.viewController.focusSearchInput()
             }
         }
     }

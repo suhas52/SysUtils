@@ -274,3 +274,102 @@ struct HyperKeyProcessorTests {
         #expect(processor.isHyperHeld == false)
     }
 }
+
+@Suite("Clipboard History")
+struct ClipboardHistoryTests {
+    @Test("Reserves Option+V for Clipboard History")
+    func reservesOptionV() {
+        #expect(HotkeySpec.clipboardHistory.validateForAppBinding() != nil)
+        #expect(HotkeySpec.clipboardHistory.displayString == "⌥V")
+    }
+
+    @Test("Classifies file URLs into image, video, and file without duplicating data")
+    func fileURLClassification() {
+        #expect(ClipboardEntry.classifyFileURL(URL(fileURLWithPath: "/tmp/photo.png")) == .image)
+        #expect(ClipboardEntry.classifyFileURL(URL(fileURLWithPath: "/tmp/clip.mp4")) == .video)
+        #expect(ClipboardEntry.classifyFileURL(URL(fileURLWithPath: "/tmp/screen.mov")) == .video)
+        #expect(ClipboardEntry.classifyFileURL(URL(fileURLWithPath: "/tmp/notes.md")) == .file)
+        #expect(ClipboardEntry.classifyFileURL(URL(fileURLWithPath: "/tmp/SomeFolder")) == .file)
+    }
+
+    @Test("Pins appear at top while default selection focuses newest unpinned entry")
+    func pinningOrderAndDefaultFocus() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+
+        let first = try db.upsertClipboardEntry(
+            kind: .text,
+            contentHash: "hash1",
+            textContent: "Pinned snippet",
+            createdAt: t0
+        ).entry
+        try db.setClipboardEntryPinned(id: first.id, isPinned: true, at: t0.addingTimeInterval(5))
+
+        _ = try db.upsertClipboardEntry(
+            kind: .text,
+            contentHash: "hash2",
+            textContent: "Older unpinned",
+            createdAt: t0.addingTimeInterval(10)
+        )
+        _ = try db.upsertClipboardEntry(
+            kind: .file,
+            contentHash: "hash3",
+            filePaths: ["/Users/suhas/Desktop/demo.mov"],
+            createdAt: t0.addingTimeInterval(20)
+        )
+
+        let entries = try db.fetchClipboardEntries()
+        #expect(entries.count == 3)
+        // Pinned stays at index 0; newest unpinned is at index 1.
+        #expect(entries[0].isPinned == true)
+        #expect(entries[0].textContent == "Pinned snippet")
+        #expect(entries[1].filePaths == ["/Users/suhas/Desktop/demo.mov"])
+        #expect(entries[2].textContent == "Older unpinned")
+
+        // Default selection skips pinned items and prioritizes the newest unpinned entry!
+        #expect(ClipboardEntry.defaultSelectionIndex(in: entries) == 1)
+
+        // When all items are pinned, falls back to index 0.
+        try db.setClipboardEntryPinned(id: entries[1].id, isPinned: true, at: t0.addingTimeInterval(25))
+        try db.setClipboardEntryPinned(id: entries[2].id, isPinned: true, at: t0.addingTimeInterval(30))
+        let allPinned = try db.fetchClipboardEntries()
+        #expect(ClipboardEntry.defaultSelectionIndex(in: allPinned) == 0)
+    }
+
+    @Test("Deduplicates by hash, prunes unpinned beyond limit, and returns media for deletion")
+    func deduplicatePruneAndDelete() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let t0 = Date(timeIntervalSince1970: 2_000)
+
+        let e1 = try db.upsertClipboardEntry(
+            kind: .image,
+            contentHash: "img1",
+            mediaFileName: "img1.png",
+            createdAt: t0,
+            maxUnpinnedCount: 2
+        )
+        #expect(e1.prunedMediaFiles.isEmpty)
+
+        // Re-copying same hash updates timestamp instead of inserting duplicate row.
+        let e1Again = try db.upsertClipboardEntry(
+            kind: .image,
+            contentHash: "img1",
+            mediaFileName: "img1.png",
+            createdAt: t0.addingTimeInterval(5),
+            maxUnpinnedCount: 2
+        )
+        #expect(e1Again.entry.id == e1.entry.id)
+        #expect(try db.fetchClipboardEntries().count == 1)
+
+        // Adding 2 more unpinned items with maxUnpinnedCount = 2 prunes the oldest (img1.png).
+        _ = try db.upsertClipboardEntry(kind: .text, contentHash: "t2", textContent: "two", createdAt: t0.addingTimeInterval(10), maxUnpinnedCount: 2)
+        let third = try db.upsertClipboardEntry(kind: .text, contentHash: "t3", textContent: "three", createdAt: t0.addingTimeInterval(15), maxUnpinnedCount: 2)
+        #expect(third.prunedMediaFiles == ["img1.png"])
+        #expect(try db.fetchClipboardEntries().count == 2)
+
+        // Deleting an entry returns its mediaFileName if present.
+        let mediaEntry = try db.upsertClipboardEntry(kind: .image, contentHash: "img2", mediaFileName: "img2.png", createdAt: t0.addingTimeInterval(20), maxUnpinnedCount: 10).entry
+        let deletedMedia = try db.deleteClipboardEntry(id: mediaEntry.id)
+        #expect(deletedMedia == "img2.png")
+    }
+}

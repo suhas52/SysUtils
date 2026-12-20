@@ -13,6 +13,7 @@ import Foundation
 /// this monitor polls at a low interval and activates the tap automatically the moment access is allowed.
 public final class GlobalHotkeyMonitor: @unchecked Sendable {
     private let onTrigger: @MainActor @Sendable () -> Void
+    private let onClipboardTrigger: (@MainActor @Sendable () -> Void)?
     private let onAppShortcut: (@MainActor @Sendable (String) -> Void)?
     private let onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)?
 
@@ -29,10 +30,12 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
 
     public init(
         onTrigger: @escaping @MainActor @Sendable () -> Void,
+        onClipboardTrigger: (@MainActor @Sendable () -> Void)? = nil,
         onAppShortcut: (@MainActor @Sendable (String) -> Void)? = nil,
         onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         self.onTrigger = onTrigger
+        self.onClipboardTrigger = onClipboardTrigger
         self.onAppShortcut = onAppShortcut
         self.onPermissionChanged = onPermissionChanged
     }
@@ -225,6 +228,21 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
 
             if !isRepeat {
                 let trigger = onTrigger
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        trigger()
+                    }
+                }
+            }
+            return nil
+        }
+
+        if pressedSpec == HotkeySpec.clipboardHistory {
+            stateLock.lock()
+            swallowedKeyUpCodes.insert(keyCode)
+            stateLock.unlock()
+
+            if !isRepeat, let trigger = onClipboardTrigger {
                 DispatchQueue.main.async {
                     Task { @MainActor in
                         trigger()

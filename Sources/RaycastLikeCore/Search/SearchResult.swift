@@ -37,6 +37,7 @@ public struct EvaluationResult: Sendable, Equatable {
 public enum SearchResult: Sendable, Equatable {
     case evaluation(EvaluationResult)
     case application(app: AppEntry, score: Double, launchCount: Int, matchedIndices: [Int])
+    case clipboard(entry: ClipboardEntry, matchedIndices: [Int])
 
     /// Stable identifier for diffing/selection preservation.
     public var id: String {
@@ -45,6 +46,8 @@ public enum SearchResult: Sendable, Equatable {
             return "eval:\(eval.kind.rawValue):\(eval.formattedAnswer)"
         case .application(let app, _, _, _):
             return "app:\(app.appKey)"
+        case .clipboard(let entry, _):
+            return "clip:\(entry.id)"
         }
     }
 }

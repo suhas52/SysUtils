@@ -91,6 +91,46 @@ public final class SearchEngine: Sendable {
         return results
     }
 
+    /// Searches persisted clipboard history ordered with pinned entries first, followed by newest entries.
+    public func searchClipboard(query rawQuery: String) -> [SearchResult] {
+        let entries = (try? database.fetchClipboardEntries()) ?? []
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmed.isEmpty {
+            return entries.map { .clipboard(entry: $0, matchedIndices: []) }
+        }
+
+        let lowerQuery = trimmed.lowercased()
+        var matches: [(entry: ClipboardEntry, score: Double, indices: [Int])] = []
+
+        for entry in entries {
+            let titleMatch = FuzzyMatcher.match(query: trimmed, in: entry.displayTitle)
+            let fullMatch = FuzzyMatcher.match(query: trimmed, in: entry.searchableText)
+            let containsSubstring = entry.searchableText.lowercased().contains(lowerQuery)
+
+            guard titleMatch != nil || fullMatch != nil || containsSubstring else {
+                continue
+            }
+
+            let score = max(titleMatch?.score ?? 0, fullMatch?.score ?? 0)
+                + (containsSubstring ? 25.0 : 0.0)
+                + (entry.isPinned ? 500.0 : 0.0)
+            matches.append((entry, score, titleMatch?.matchedIndices ?? []))
+        }
+
+        matches.sort { lhs, rhs in
+            if lhs.entry.isPinned != rhs.entry.isPinned {
+                return lhs.entry.isPinned
+            }
+            if lhs.score != rhs.score {
+                return lhs.score > rhs.score
+            }
+            return lhs.entry.createdAt > rhs.entry.createdAt
+        }
+
+        return matches.map { .clipboard(entry: $0.entry, matchedIndices: $0.indices) }
+    }
+
     /// Evaluates `query` against the app's primary name and any secondary bundle aliases.
     private func bestFuzzyMatch(query: String, for app: AppEntry) -> (score: Double, indices: [Int])? {
         var best: (score: Double, indices: [Int])?
