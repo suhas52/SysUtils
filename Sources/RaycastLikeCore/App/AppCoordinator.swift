@@ -274,8 +274,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             ?? NSScreen.screens.first
 
         guard let screen else { return }
+        panel.setContentSize(LauncherPanel.defaultSize)
         let visibleFrame = screen.visibleFrame
-        let panelSize = panel.frame.size
+        let panelSize = LauncherPanel.defaultSize
         let x = visibleFrame.midX - (panelSize.width / 2.0)
         // Position slightly above vertical center (Spotlight/Raycast style).
         let y = visibleFrame.midY - (panelSize.height / 2.0) + (visibleFrame.height * 0.12)

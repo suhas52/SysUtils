@@ -372,4 +372,23 @@ struct ClipboardHistoryTests {
         let deletedMedia = try db.deleteClipboardEntry(id: mediaEntry.id)
         #expect(deletedMedia == "img2.png")
     }
+
+    @Test("Scales high-resolution previews down while preserving aspect ratio and without upscaling small images")
+    func aspectFitPreviewBounds() {
+        let maxBox = NSSize(width: 580, height: 315)
+
+        // 4K 16:9 image scales down to fit height (315) -> 560x315
+        let landscape = ClipboardPreviewOverlay.aspectFitSize(for: NSSize(width: 3840, height: 2160), maxSize: maxBox)
+        #expect(landscape.width == 560)
+        #expect(landscape.height == 315)
+
+        // Tall 1:4 image scales down to fit height (315) -> 78x315
+        let portrait = ClipboardPreviewOverlay.aspectFitSize(for: NSSize(width: 1000, height: 4000), maxSize: maxBox)
+        #expect(portrait.width == 78)
+        #expect(portrait.height == 315)
+
+        // Small image is not upscaled
+        let small = ClipboardPreviewOverlay.aspectFitSize(for: NSSize(width: 120, height: 90), maxSize: maxBox)
+        #expect(small == NSSize(width: 120, height: 90))
+    }
 }

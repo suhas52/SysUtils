@@ -10,6 +10,9 @@ import QuickLookThumbnailing
 /// - Files/Folders (Quick Look thumbnail + full path listing)
 @MainActor
 public final class ClipboardPreviewOverlay: NSView {
+    /// Maximum bounding box for image/video previews inside the fixed launcher panel.
+    public static let maxMediaPreviewSize = NSSize(width: 580, height: 315)
+
     private let backdropView = NSView()
     private let cardView = NSVisualEffectView()
     private let headerTitleLabel = NSTextField(labelWithString: "")
@@ -66,7 +69,7 @@ public final class ClipboardPreviewOverlay: NSView {
         case .image:
             if let url = entry.primaryMediaURL(mediaDirectory: mediaDirectory),
                let img = NSImage(contentsOf: url) {
-                imageView.image = img
+                imageView.image = Self.scaledPreviewImage(img, maxSize: Self.maxMediaPreviewSize)
                 imageView.isHidden = false
             } else {
                 showMissingMessage(for: entry, mediaDirectory: mediaDirectory)
@@ -181,9 +184,18 @@ public final class ClipboardPreviewOverlay: NSView {
 
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.imageScaling = .scaleProportionallyDown
+        imageView.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        imageView.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        imageView.setContentHuggingPriority(.init(1), for: .horizontal)
+        imageView.setContentHuggingPriority(.init(1), for: .vertical)
 
         playerView.translatesAutoresizingMaskIntoConstraints = false
         playerView.controlsStyle = .inline
+        playerView.videoGravity = .resizeAspect
+        playerView.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        playerView.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        playerView.setContentHuggingPriority(.init(1), for: .horizontal)
+        playerView.setContentHuggingPriority(.init(1), for: .vertical)
 
         textView.isEditable = false
         textView.isSelectable = true
@@ -261,10 +273,12 @@ public final class ClipboardPreviewOverlay: NSView {
             contentHost.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -10),
             contentHost.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor, constant: -8),
 
-            imageView.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
-            imageView.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
-            imageView.topAnchor.constraint(equalTo: contentHost.topAnchor),
-            imageView.bottomAnchor.constraint(equalTo: contentHost.bottomAnchor),
+            imageView.centerXAnchor.constraint(equalTo: contentHost.centerXAnchor),
+            imageView.centerYAnchor.constraint(equalTo: contentHost.centerYAnchor),
+            imageView.widthAnchor.constraint(lessThanOrEqualTo: contentHost.widthAnchor),
+            imageView.heightAnchor.constraint(lessThanOrEqualTo: contentHost.heightAnchor),
+            imageView.widthAnchor.constraint(lessThanOrEqualToConstant: Self.maxMediaPreviewSize.width),
+            imageView.heightAnchor.constraint(lessThanOrEqualToConstant: Self.maxMediaPreviewSize.height),
 
             playerView.leadingAnchor.constraint(equalTo: contentHost.leadingAnchor),
             playerView.trailingAnchor.constraint(equalTo: contentHost.trailingAnchor),
@@ -293,6 +307,30 @@ public final class ClipboardPreviewOverlay: NSView {
             pasteButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -12),
             pasteButton.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -8)
         ])
+    }
+
+    /// Computes an aspect-preserving target size capped at `maxSize` without upscaling small images.
+    public nonisolated static func aspectFitSize(for original: NSSize, maxSize: NSSize) -> NSSize {
+        guard original.width > 0, original.height > 0, maxSize.width > 0, maxSize.height > 0 else {
+            return maxSize
+        }
+        let scale = min(1.0, min(maxSize.width / original.width, maxSize.height / original.height))
+        return NSSize(
+            width: max(1, floor(original.width * scale)),
+            height: max(1, floor(original.height * scale))
+        )
+    }
+
+    private static func scaledPreviewImage(_ image: NSImage, maxSize: NSSize) -> NSImage {
+        let targetSize = aspectFitSize(for: image.size, maxSize: maxSize)
+        if targetSize == image.size {
+            return image
+        }
+        let scaled = NSImage(size: targetSize, flipped: false) { rect in
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
+            return true
+        }
+        return scaled
     }
 
     private func makeDivider() -> NSView {

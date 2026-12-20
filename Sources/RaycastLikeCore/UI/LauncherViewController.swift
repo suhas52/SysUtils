@@ -257,7 +257,9 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             visualEffectView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             visualEffectView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             visualEffectView.topAnchor.constraint(equalTo: view.topAnchor),
-            visualEffectView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            visualEffectView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            visualEffectView.widthAnchor.constraint(equalToConstant: LauncherPanel.defaultSize.width),
+            visualEffectView.heightAnchor.constraint(equalToConstant: LauncherPanel.defaultSize.height)
         ])
 
         // Search header row

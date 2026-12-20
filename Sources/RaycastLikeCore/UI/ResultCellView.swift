@@ -284,9 +284,16 @@ final class ResultCellView: NSTableCellView {
               let full = NSImage(contentsOf: url) else {
             return nil
         }
-        let targetSize = NSSize(width: 28, height: 28)
-        let thumb = NSImage(size: targetSize, flipped: false) { rect in
-            full.draw(in: rect)
+        let boxSize = NSSize(width: 28, height: 28)
+        let fit = ClipboardPreviewOverlay.aspectFitSize(for: full.size, maxSize: boxSize)
+        let thumb = NSImage(size: boxSize, flipped: false) { _ in
+            let drawRect = NSRect(
+                x: (boxSize.width - fit.width) / 2.0,
+                y: (boxSize.height - fit.height) / 2.0,
+                width: fit.width,
+                height: fit.height
+            )
+            full.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
             return true
         }
         thumbnailCache.setObject(thumb, forKey: key)
