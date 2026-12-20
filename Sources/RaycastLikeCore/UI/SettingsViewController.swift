@@ -21,6 +21,8 @@ public final class SettingsViewController: NSViewController {
         public let windowSwitcherEnabled: Bool
         public let middleClickEnabled: Bool
         public let instantSpaceSwitcherEnabled: Bool
+        public let mouseActionsEnabled: Bool
+        public let reverseMouseScrollEnabled: Bool
         public let indexedAppCount: Int
         public let yomitanDictionaryCount: Int
 
@@ -31,6 +33,8 @@ public final class SettingsViewController: NSViewController {
             windowSwitcherEnabled: Bool,
             middleClickEnabled: Bool,
             instantSpaceSwitcherEnabled: Bool,
+            mouseActionsEnabled: Bool,
+            reverseMouseScrollEnabled: Bool,
             indexedAppCount: Int,
             yomitanDictionaryCount: Int
         ) {
@@ -40,6 +44,8 @@ public final class SettingsViewController: NSViewController {
             self.windowSwitcherEnabled = windowSwitcherEnabled
             self.middleClickEnabled = middleClickEnabled
             self.instantSpaceSwitcherEnabled = instantSpaceSwitcherEnabled
+            self.mouseActionsEnabled = mouseActionsEnabled
+            self.reverseMouseScrollEnabled = reverseMouseScrollEnabled
             self.indexedAppCount = indexedAppCount
             self.yomitanDictionaryCount = yomitanDictionaryCount
         }
@@ -53,6 +59,8 @@ public final class SettingsViewController: NSViewController {
     private let onSetWindowSwitcherEnabled: (Bool) -> Void
     private let onSetMiddleClickEnabled: (Bool) -> Void
     private let onSetInstantSpaceSwitcherEnabled: (Bool) -> Void
+    private let onSetMouseActionsEnabled: (Bool) -> Void
+    private let onSetReverseMouseScrollEnabled: (Bool) -> Void
     private let onRefreshApps: () -> Int
     private let onOpenYomitanDictionaries: () -> Void
     private let onSaveShortcut: (String, HotkeySpec) -> Void
@@ -78,6 +86,8 @@ public final class SettingsViewController: NSViewController {
     private let windowSwitcherSwitch = NSSwitch()
     private let middleClickSwitch = NSSwitch()
     private let instantSpaceSwitcherSwitch = NSSwitch()
+    private let mouseActionsSwitch = NSSwitch()
+    private let reverseMouseScrollSwitch = NSSwitch()
     private let launchAtLoginSwitch = NSSwitch()
     private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "Start RaycastLike automatically when logging in.")
 
@@ -94,6 +104,8 @@ public final class SettingsViewController: NSViewController {
         onSetWindowSwitcherEnabled: @escaping (Bool) -> Void,
         onSetMiddleClickEnabled: @escaping (Bool) -> Void,
         onSetInstantSpaceSwitcherEnabled: @escaping (Bool) -> Void,
+        onSetMouseActionsEnabled: @escaping (Bool) -> Void,
+        onSetReverseMouseScrollEnabled: @escaping (Bool) -> Void,
         onRefreshApps: @escaping () -> Int,
         onOpenYomitanDictionaries: @escaping () -> Void,
         onSaveShortcut: @escaping (String, HotkeySpec) -> Void,
@@ -109,6 +121,8 @@ public final class SettingsViewController: NSViewController {
         self.onSetWindowSwitcherEnabled = onSetWindowSwitcherEnabled
         self.onSetMiddleClickEnabled = onSetMiddleClickEnabled
         self.onSetInstantSpaceSwitcherEnabled = onSetInstantSpaceSwitcherEnabled
+        self.onSetMouseActionsEnabled = onSetMouseActionsEnabled
+        self.onSetReverseMouseScrollEnabled = onSetReverseMouseScrollEnabled
         self.onRefreshApps = onRefreshApps
         self.onOpenYomitanDictionaries = onOpenYomitanDictionaries
         self.onSaveShortcut = onSaveShortcut
@@ -150,6 +164,8 @@ public final class SettingsViewController: NSViewController {
         windowSwitcherSwitch.state = snap.windowSwitcherEnabled ? .on : .off
         middleClickSwitch.state = snap.middleClickEnabled ? .on : .off
         instantSpaceSwitcherSwitch.state = snap.instantSpaceSwitcherEnabled ? .on : .off
+        mouseActionsSwitch.state = snap.mouseActionsEnabled ? .on : .off
+        reverseMouseScrollSwitch.state = snap.reverseMouseScrollEnabled ? .on : .off
 
         let loginEnabled = (SMAppService.mainApp.status == .enabled)
         launchAtLoginSwitch.state = loginEnabled ? .on : .off
@@ -341,6 +357,10 @@ public final class SettingsViewController: NSViewController {
         middleClickSwitch.action = #selector(middleClickSwitchToggled(_:))
         instantSpaceSwitcherSwitch.target = self
         instantSpaceSwitcherSwitch.action = #selector(instantSpaceSwitcherToggled(_:))
+        mouseActionsSwitch.target = self
+        mouseActionsSwitch.action = #selector(mouseActionsToggled(_:))
+        reverseMouseScrollSwitch.target = self
+        reverseMouseScrollSwitch.action = #selector(reverseMouseScrollToggled(_:))
         launchAtLoginSwitch.target = self
         launchAtLoginSwitch.action = #selector(launchAtLoginSwitchToggled(_:))
 
@@ -364,6 +384,16 @@ public final class SettingsViewController: NSViewController {
                 title: "Three-Finger Tap Middle Click",
                 subtitle: "Translates a quick 3-finger trackpad tap into a middle mouse button click.",
                 toggle: middleClickSwitch
+            ),
+            makeSwitchRow(
+                title: "Notch & Mouse Button Actions",
+                subtitle: "Notch left/right/middle click (prev/next Space, Mission Control) & ⌘+Middle/Back/Forward.",
+                toggle: mouseActionsSwitch
+            ),
+            makeSwitchRow(
+                title: "Reverse Mouse Scroll Wheel",
+                subtitle: "Inverts scroll wheel direction for mice while keeping trackpad scrolling natural.",
+                toggle: reverseMouseScrollSwitch
             ),
             makeSwitchRow(
                 title: "Launch at Login",
@@ -624,6 +654,16 @@ public final class SettingsViewController: NSViewController {
 
     @objc private func instantSpaceSwitcherToggled(_ sender: NSSwitch) {
         onSetInstantSpaceSwitcherEnabled(sender.state == .on)
+        refreshState()
+    }
+
+    @objc private func mouseActionsToggled(_ sender: NSSwitch) {
+        onSetMouseActionsEnabled(sender.state == .on)
+        refreshState()
+    }
+
+    @objc private func reverseMouseScrollToggled(_ sender: NSSwitch) {
+        onSetReverseMouseScrollEnabled(sender.state == .on)
         refreshState()
     }
 

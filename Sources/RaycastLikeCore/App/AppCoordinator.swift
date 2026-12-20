@@ -27,6 +27,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var windowSwitcherController: WindowSwitcherController!
     private var middleClickController: MiddleClickController!
     private var instantSpaceSwitcherController: InstantSpaceSwitcherController!
+    private var mouseEnhancementsController: MouseEnhancementsController!
     private var menuBarController: MenuBarController!
 
     private var previousFrontmostApp: NSRunningApplication?
@@ -39,6 +40,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private static let windowSwitcherPreferenceKey = "windowSwitcherEnabled"
     private static let middleClickPreferenceKey = "middleClickEnabled"
     private static let instantSpaceSwitcherPreferenceKey = "instantSpaceSwitcherEnabled"
+    private static let mouseActionsPreferenceKey = "mouseActionsEnabled"
+    private static let reverseMouseScrollPreferenceKey = "reverseMouseScrollEnabled"
     private var isHyperKeyEnabled: Bool {
         get {
             if UserDefaults.standard.object(forKey: Self.hyperKeyPreferenceKey) == nil {
@@ -87,6 +90,30 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
     }
 
+    private var isMouseActionsEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.mouseActionsPreferenceKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.mouseActionsPreferenceKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.mouseActionsPreferenceKey)
+        }
+    }
+
+    private var isReverseMouseScrollEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.reverseMouseScrollPreferenceKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.reverseMouseScrollPreferenceKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.reverseMouseScrollPreferenceKey)
+        }
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
@@ -127,6 +154,14 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
         middleClickController = MiddleClickController()
         instantSpaceSwitcherController = InstantSpaceSwitcherController()
+        mouseEnhancementsController = MouseEnhancementsController(
+            onSpaceAction: { [weak self] action in
+                self?.instantSpaceSwitcherController.perform(action)
+            },
+            onToggleMissionControl: {
+                MouseEnhancementsController.toggleMissionControl()
+            }
+        )
 
         do {
             yomitanDatabase = try YomitanDatabase()
@@ -172,6 +207,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         hyperKeyRemapper?.disable(synchronous: true)
         windowSwitcherController?.cancel()
         middleClickController?.stop()
+        mouseEnhancementsController?.stop()
         hotkeyMonitor?.stop()
         clipboardMonitor?.stop()
         appIndexer?.stopWatching()
@@ -291,6 +327,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                         windowSwitcherEnabled: false,
                         middleClickEnabled: false,
                         instantSpaceSwitcherEnabled: false,
+                        mouseActionsEnabled: false,
+                        reverseMouseScrollEnabled: false,
                         indexedAppCount: 0,
                         yomitanDictionaryCount: 0
                     )
@@ -302,6 +340,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                     windowSwitcherEnabled: self.isWindowSwitcherEnabled,
                     middleClickEnabled: self.isMiddleClickEnabled,
                     instantSpaceSwitcherEnabled: self.isInstantSpaceSwitcherEnabled,
+                    mouseActionsEnabled: self.isMouseActionsEnabled,
+                    reverseMouseScrollEnabled: self.isReverseMouseScrollEnabled,
                     indexedAppCount: self.appIndexer.currentApps().count,
                     yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
                 )
@@ -326,6 +366,12 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             },
             onSetInstantSpaceSwitcherEnabled: { [weak self] enabled in
                 self?.setInstantSpaceSwitcherEnabled(enabled)
+            },
+            onSetMouseActionsEnabled: { [weak self] enabled in
+                self?.setMouseActionsEnabled(enabled)
+            },
+            onSetReverseMouseScrollEnabled: { [weak self] enabled in
+                self?.setReverseMouseScrollEnabled(enabled)
             },
             onRefreshApps: { [weak self] in
                 guard let self else { return 0 }
@@ -405,6 +451,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 self.settingsViewController?.refreshState()
                 self.syncHyperKeyState(accessibilityGranted: granted)
                 self.syncMiddleClickState(accessibilityGranted: granted)
+                self.syncMouseEnhancementsState(accessibilityGranted: granted)
             }
         )
         hotkeyMonitor.setHyperKeyEnabled(isHyperKeyEnabled)
@@ -454,6 +501,29 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private func setInstantSpaceSwitcherEnabled(_ enabled: Bool) {
         isInstantSpaceSwitcherEnabled = enabled
         hotkeyMonitor.setInstantSpaceSwitcherEnabled(enabled)
+    }
+
+    private func setMouseActionsEnabled(_ enabled: Bool) {
+        isMouseActionsEnabled = enabled
+        let trusted = GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false)
+        syncMouseEnhancementsState(accessibilityGranted: trusted)
+    }
+
+    private func setReverseMouseScrollEnabled(_ enabled: Bool) {
+        isReverseMouseScrollEnabled = enabled
+        let trusted = GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false)
+        syncMouseEnhancementsState(accessibilityGranted: trusted)
+    }
+
+    private func syncMouseEnhancementsState(accessibilityGranted: Bool) {
+        guard accessibilityGranted else {
+            mouseEnhancementsController.configure(reverseMouseScroll: false, mouseActions: false)
+            return
+        }
+        mouseEnhancementsController.configure(
+            reverseMouseScroll: isReverseMouseScrollEnabled,
+            mouseActions: isMouseActionsEnabled
+        )
     }
 
     // MARK: - Panel Presentation

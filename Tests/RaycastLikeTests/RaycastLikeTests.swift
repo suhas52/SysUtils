@@ -894,3 +894,31 @@ struct InstantSpaceSwitcherTests {
         #expect(InstantSpaceSwitcherController.doubleToFixed1616(0.0) == 0)
     }
 }
+
+@Suite("Mouse Enhancements")
+struct MouseEnhancementsTests {
+    @Test("Notch hitbox matches centered 176x30 region at top of display bounds")
+    func notchHitTesting() {
+        let displayBounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        // Center is x = 756 -> notch x in [668, 844], y in [0, 30]
+        #expect(MouseActionsLogic.isUnderNotch(cursorLocation: CGPoint(x: 756, y: 12), displayBounds: displayBounds) == true)
+        #expect(MouseActionsLogic.isUnderNotch(cursorLocation: CGPoint(x: 668, y: 30), displayBounds: displayBounds) == true)
+        #expect(MouseActionsLogic.isUnderNotch(cursorLocation: CGPoint(x: 844, y: 0), displayBounds: displayBounds) == true)
+
+        // Outside notch width or below notch height
+        #expect(MouseActionsLogic.isUnderNotch(cursorLocation: CGPoint(x: 660, y: 12), displayBounds: displayBounds) == false)
+        #expect(MouseActionsLogic.isUnderNotch(cursorLocation: CGPoint(x: 756, y: 31), displayBounds: displayBounds) == false)
+        #expect(MouseActionsLogic.isUnderNotch(cursorLocation: CGPoint(x: 756, y: -1), displayBounds: displayBounds) == false)
+    }
+
+    @Test("Reverse mouse scroll inverts discrete mouse wheel deltas and preserves trackpad")
+    func reverseMouseScrollLogic() {
+        // Trackpad (isContinuous == 1) must pass through untouched
+        #expect(MouseActionsLogic.reversedMouseScrollDeltas(deltaY: -5, deltaX: 2, isContinuous: 1) == nil)
+
+        // Discrete mouse wheel (isContinuous == 0) gets inverted
+        let reversed = MouseActionsLogic.reversedMouseScrollDeltas(deltaY: -3, deltaX: 4, isContinuous: 0)
+        #expect(reversed?.deltaY == 3)
+        #expect(reversed?.deltaX == -4)
+    }
+}
