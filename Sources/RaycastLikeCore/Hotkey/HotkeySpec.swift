@@ -80,6 +80,9 @@ public struct HotkeySpec: Sendable, Hashable {
     /// Reserved shortcut inside the launcher for opening the Actions menu (`Cmd + K`).
     public static let openActionsMenu = HotkeySpec(keyCode: UInt16(kVK_ANSI_K), modifiers: .command)
 
+    /// Reserved shortcut inside the launcher for opening Settings (`Cmd + ,`).
+    public static let openSettings = HotkeySpec(keyCode: UInt16(kVK_ANSI_Comma), modifiers: .command)
+
     /// Shortcut inside Clipboard History to preview the selected entry (`Cmd + Y`).
     public static let togglePreview = HotkeySpec(keyCode: UInt16(kVK_ANSI_Y), modifiers: .command)
 

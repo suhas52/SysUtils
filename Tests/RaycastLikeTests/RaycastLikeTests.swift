@@ -162,6 +162,7 @@ struct AppShortcutTests {
         let valid = HotkeySpec(keyCode: UInt16(kVK_ANSI_T), modifiers: [.option])
         #expect(valid.validateForAppBinding() == nil)
         #expect(valid.displayString == "⌥T")
+        #expect(HotkeySpec.openSettings.displayString == "⌘,")
 
         let shiftOnly = HotkeySpec(keyCode: UInt16(kVK_ANSI_A), modifiers: [.shift])
         #expect(shiftOnly.validateForAppBinding() != nil)

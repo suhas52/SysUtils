@@ -18,6 +18,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var previewPanel: ClipboardPreviewPanel!
     private var yomitanPanel: YomitanPanel!
     private var yomitanViewController: YomitanViewController!
+    private var settingsPanel: SettingsPanel!
+    private var settingsViewController: SettingsViewController!
     private var statusHUDPanel: StatusHUDPanel!
     private var viewController: LauncherViewController!
     private var hotkeyMonitor: GlobalHotkeyMonitor!
@@ -187,6 +189,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onRecordingStateChanged: { [weak self] isRecording in
                 self?.hotkeyMonitor.setRecordingSuspended(isRecording)
             },
+            onOpenSettings: { [weak self] in
+                self?.showSettingsPanel()
+            },
             onDismissRequested: { [weak self] in
                 self?.hidePanel(restorePreviousApp: true)
             },
@@ -242,6 +247,76 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         yomitanPanel.onPerformKeyEquivalent = { [weak self] event in
             self?.yomitanViewController.handleKeyEquivalent(event) ?? false
         }
+
+        settingsPanel = SettingsPanel()
+        settingsViewController = SettingsViewController(
+            stateProvider: { [weak self] in
+                guard let self else {
+                    return SettingsViewController.StateSnapshot(
+                        accessibilityGranted: false,
+                        screenRecordingGranted: false,
+                        hyperKeyEnabled: false,
+                        windowSwitcherEnabled: false,
+                        indexedAppCount: 0,
+                        yomitanDictionaryCount: 0
+                    )
+                }
+                return SettingsViewController.StateSnapshot(
+                    accessibilityGranted: GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false),
+                    screenRecordingGranted: CGPreflightScreenCaptureAccess(),
+                    hyperKeyEnabled: self.isHyperKeyEnabled,
+                    windowSwitcherEnabled: self.isWindowSwitcherEnabled,
+                    indexedAppCount: self.appIndexer.currentApps().count,
+                    yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
+                )
+            },
+            shortcutForKey: { [weak self] key in
+                self?.appShortcutsByKey[key]?.spec
+            },
+            onRequestAccessibility: { [weak self] in
+                self?.promptForAccessibility(alwaysOpenSettings: true)
+            },
+            onRequestScreenRecording: { [weak self] in
+                self?.promptForScreenRecording()
+            },
+            onSetHyperKeyEnabled: { [weak self] enabled in
+                self?.setHyperKeyEnabled(enabled)
+            },
+            onSetWindowSwitcherEnabled: { [weak self] enabled in
+                self?.setWindowSwitcherEnabled(enabled)
+            },
+            onRefreshApps: { [weak self] in
+                guard let self else { return 0 }
+                let apps = self.appIndexer.refresh()
+                if self.panel.isVisible {
+                    self.viewController.reloadResults(resetSelection: false)
+                }
+                return apps.count
+            },
+            onOpenYomitanDictionaries: { [weak self] in
+                self?.hideSettingsPanel()
+                self?.showYomitanPanel(tab: .dictionaries)
+            },
+            onSaveShortcut: { [weak self] key, spec in
+                self?.saveShortcut(spec, forKey: key)
+            },
+            onRemoveShortcut: { [weak self] key in
+                self?.removeShortcut(forKey: key)
+            },
+            onRecordingStateChanged: { [weak self] isRecording in
+                self?.hotkeyMonitor.setRecordingSuspended(isRecording)
+            },
+            onDismissRequested: { [weak self] in
+                self?.hideSettingsPanel()
+            }
+        )
+        settingsPanel.contentViewController = settingsViewController
+        settingsPanel.onPerformKeyEquivalent = { [weak self] event in
+            self?.settingsViewController.handleKeyEquivalent(event) ?? false
+        }
+        settingsPanel.onDidBecomeKey = { [weak self] in
+            self?.settingsViewController.refreshState()
+        }
     }
 
     private func setupMenuBar() {
@@ -249,40 +324,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onOpenLauncher: { [weak self] in
                 self?.showPanel(mode: .launcher)
             },
-            onOpenClipboardHistory: { [weak self] in
-                self?.showPanel(mode: .clipboard)
-            },
-            onRunOcrRegion: { [weak self] in
-                self?.runOCR(fullscreen: false)
-            },
-            onRunOcrFullscreen: { [weak self] in
-                self?.runOCR(fullscreen: true)
-            },
-            onOpenYomitanLookup: { [weak self] in
-                self?.showYomitanPanel(tab: .lookup)
-            },
-            onRunOcrYomitan: { [weak self] in
-                self?.runOCR(fullscreen: false, openYomitan: true)
-            },
-            onOpenYomitanDictionaries: { [weak self] in
-                self?.showYomitanPanel(tab: .dictionaries)
-            },
-            onRefreshApps: { [weak self] in
-                _ = self?.appIndexer.refresh()
-                self?.viewController.reloadResults(resetSelection: false)
-            },
-            onToggleHyperKey: { [weak self] in
-                self?.toggleHyperKey()
-            },
-            onToggleWindowSwitcher: { [weak self] in
-                self?.toggleWindowSwitcher()
-            },
-            onRequestAccessibility: { [weak self] in
-                self?.promptForAccessibility()
+            onOpenSettings: { [weak self] in
+                self?.showSettingsPanel()
             }
         )
-        menuBarController.setHyperKeyEnabled(isHyperKeyEnabled)
-        menuBarController.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
     }
 
     private func setupHotkeyMonitor() {
@@ -312,7 +357,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onPermissionChanged: { [weak self] granted in
                 guard let self else { return }
                 self.viewController.setAccessibilityGranted(granted)
-                self.menuBarController.setAccessibilityGranted(granted)
+                self.settingsViewController?.refreshState()
                 self.syncHyperKeyState(accessibilityGranted: granted)
             }
         )
@@ -321,18 +366,16 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         hotkeyMonitor.start(promptIfNeeded: true)
     }
 
-    private func toggleWindowSwitcher() {
-        isWindowSwitcherEnabled.toggle()
-        menuBarController.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
-        hotkeyMonitor.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
-        if !isWindowSwitcherEnabled {
+    private func setWindowSwitcherEnabled(_ enabled: Bool) {
+        isWindowSwitcherEnabled = enabled
+        hotkeyMonitor.setWindowSwitcherEnabled(enabled)
+        if !enabled {
             windowSwitcherController.cancel()
         }
     }
 
-    private func toggleHyperKey() {
-        isHyperKeyEnabled.toggle()
-        menuBarController.setHyperKeyEnabled(isHyperKeyEnabled)
+    private func setHyperKeyEnabled(_ enabled: Bool) {
+        isHyperKeyEnabled = enabled
         let trusted = GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: false)
         syncHyperKeyState(accessibilityGranted: trusted)
     }
@@ -607,6 +650,33 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         yomitanPanel.orderOut(nil)
     }
 
+    public func showSettingsPanel() {
+        if panel.isVisible {
+            hidePanel(restorePreviousApp: false)
+        }
+
+        let mouseLocation = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouseLocation, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        if let screen {
+            let visibleFrame = screen.visibleFrame
+            let size = SettingsPanel.defaultSize
+            settingsPanel.setContentSize(size)
+            let x = visibleFrame.midX - (size.width / 2.0)
+            let y = visibleFrame.midY - (size.height / 2.0)
+            settingsPanel.setFrameOrigin(NSPoint(x: round(x), y: round(y)))
+        }
+
+        settingsViewController.refreshState()
+        NSApp.activate(ignoringOtherApps: true)
+        settingsPanel.makeKeyAndOrderFront(nil)
+    }
+
+    public func hideSettingsPanel() {
+        settingsPanel.orderOut(nil)
+    }
+
     private func runOCR(fullscreen: Bool, openYomitan: Bool = false) {
         guard !isRunningOCR else { return }
         isRunningOCR = true
@@ -676,17 +746,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         let records = (try? database.fetchAllAppShortcuts()) ?? [:]
         appShortcutsByKey = records
         hotkeyMonitor?.setAppShortcuts(records)
-        menuBarController?.updateCommandShortcuts(
-            clipboard: records[LauncherCommand.clipboardHistory.commandKey]?.spec,
-            ocrRegion: records[LauncherCommand.ocrRegion.commandKey]?.spec,
-            ocrFullscreen: records[LauncherCommand.ocrFullscreen.commandKey]?.spec,
-            yomitanLookup: records[LauncherCommand.yomitanLookup.commandKey]?.spec,
-            yomitanOcr: records[LauncherCommand.yomitanOcrLookup.commandKey]?.spec,
-            yomitanDictionaries: records[LauncherCommand.yomitanDictionaries.commandKey]?.spec
-        )
         yomitanViewController?.updateOcrButtonTitle(
             shortcut: records[LauncherCommand.yomitanOcrLookup.commandKey]?.spec
         )
+        settingsViewController?.refreshState()
     }
 
     private func saveShortcut(_ spec: HotkeySpec, forKey key: String) {
@@ -717,14 +780,25 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
     }
 
-    private func promptForAccessibility() {
+    private func promptForAccessibility(alwaysOpenSettings: Bool = false) {
         let trusted = GlobalHotkeyMonitor.isAccessibilityTrusted(promptIfNeeded: true)
         viewController.setAccessibilityGranted(trusted)
-        menuBarController.setAccessibilityGranted(trusted)
+        settingsViewController?.refreshState()
 
-        if !trusted,
+        if (!trusted || alwaysOpenSettings),
            let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    private func promptForScreenRecording() {
+        let granted = CGPreflightScreenCaptureAccess()
+        if !granted {
+            _ = CGRequestScreenCaptureAccess()
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+        settingsViewController?.refreshState()
     }
 }

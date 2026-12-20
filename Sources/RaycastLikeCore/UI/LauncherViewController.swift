@@ -26,6 +26,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     private let onPreviewClipboardEntry: (ClipboardEntry) -> Void
     private let onShareClipboardEntry: (ClipboardEntry, NSView) -> Void
     private let onRecordingStateChanged: (Bool) -> Void
+    private let onOpenSettings: () -> Void
 
     private let visualEffectView = NSVisualEffectView()
     private let searchIconView = NSImageView()
@@ -66,6 +67,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         onPreviewClipboardEntry: @escaping (ClipboardEntry) -> Void,
         onShareClipboardEntry: @escaping (ClipboardEntry, NSView) -> Void,
         onRecordingStateChanged: @escaping (Bool) -> Void,
+        onOpenSettings: @escaping () -> Void,
         onDismissRequested: @escaping () -> Void,
         onRequestAccessibility: @escaping () -> Void
     ) {
@@ -82,6 +84,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         self.onPreviewClipboardEntry = onPreviewClipboardEntry
         self.onShareClipboardEntry = onShareClipboardEntry
         self.onRecordingStateChanged = onRecordingStateChanged
+        self.onOpenSettings = onOpenSettings
         self.onDismissRequested = onDismissRequested
         self.onRequestAccessibility = onRequestAccessibility
         super.init(nibName: nil, bundle: nil)
@@ -131,6 +134,12 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             keyCode: event.keyCode,
             modifiers: HotkeyModifiers(nsFlags: event.modifierFlags)
         )
+
+        if pressed == HotkeySpec.openSettings {
+            dismissTransientOverlays()
+            onOpenSettings()
+            return true
+        }
 
         if pressed == HotkeySpec.openActionsMenu {
             toggleActionsMenu()
@@ -199,7 +208,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             symbolName = "magnifyingglass"
             searchField.placeholderString = "Search apps, calculate, or convert units & currencies..."
             emptyStateLabel.stringValue = "No matching apps or expressions"
-            footerLabel.stringValue = "↑↓ Navigate · ↩ Open / Copy · ⎋ Close"
+            footerLabel.stringValue = "↑↓ Navigate · ↩ Open / Copy · ⌘, Settings · ⎋ Close"
         case .clipboard:
             symbolName = "doc.on.clipboard"
             searchField.placeholderString = "Search clipboard history (text, images, videos, files)..."
