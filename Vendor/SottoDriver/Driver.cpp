@@ -77,7 +77,8 @@ struct SottoState {
     BridgeRing ring{8192};
     std::atomic<pid_t> authorizedPid{0};  // the Sotto app's pid, once it connects
     std::atomic<bool> bridgeConnected{false};
-    std::atomic<int> micClients{0};       // non-Sotto apps reading the mic
+    std::atomic<int> micClients{0};       // non-Sotto apps attached to the mic
+    std::atomic<bool> micRunning{false};  // true while any client is actively running IO
     std::atomic<bool> micHidden{false};
     // Diagnostics (observable via custom properties).
     std::atomic<int64_t> lastWriteTs{-1};
@@ -130,11 +131,20 @@ class MicHandler : public aspl::ControlRequestHandler, public aspl::IORequestHan
 public:
     explicit MicHandler(std::shared_ptr<SottoState> s) : state_(std::move(s)) {}
 
+    OSStatus OnStartIO() override {
+        state_->micRunning.store(true, std::memory_order_release);
+        return kAudioHardwareNoError;
+    }
+
+    void OnStopIO() override {
+        state_->micRunning.store(false, std::memory_order_release);
+    }
+
     std::shared_ptr<aspl::Client> OnAddClient(const aspl::ClientInfo& info) override {
         if (info.ProcessID != state_->authorizedPid.load(std::memory_order_acquire)) {
             state_->micClients.fetch_add(1, std::memory_order_acq_rel);
         }
-        return nullptr;
+        return std::make_shared<aspl::Client>(info);
     }
 
     void OnRemoveClient(std::shared_ptr<aspl::Client> client) override {
@@ -212,7 +222,7 @@ std::shared_ptr<aspl::Driver> CreateSottoDriver() {
     micDevice->SetIOHandler(micHandler);
     micDevice->RegisterCustomProperty(
         kPropRunning,
-        [state]() -> CFPropertyListRef { return MakeBool(state->micClients.load() > 0); });
+        [state]() -> CFPropertyListRef { return MakeBool(state->micRunning.load(std::memory_order_acquire)); });
     micDevice->RegisterCustomProperty(
         kPropHidden,
         [state]() -> CFPropertyListRef { return MakeBool(state->micHidden.load()); },

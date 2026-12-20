@@ -1,52 +1,50 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
-/// High-level `@MainActor` controller managing Sotto noise cancellation lifecycle,
-/// mic permission checks, device fallback, preferences, and status reporting for Settings.
+/// High-level `@MainActor` controller managing on-demand Apple Voice Isolation passthrough:
+/// stays completely idle (no hardware mic capture, no menu-bar mic indicator) until an
+/// external application actively opens/reads the virtual `"Sotto Microphone"` device.
 @MainActor
 public final class NoiseCancellingController {
     public struct StatusSnapshot: Sendable {
         public let isEnabled: Bool
         public let isRunning: Bool
-        public let strength: Int
         public let selectedMicUID: String
         public let availableMics: [MicDevice]
         public let driverInstalled: Bool
         public let bridgeReady: Bool
-        public let dylibAvailable: Bool
         public let statusMessage: String
 
         public init(
             isEnabled: Bool,
             isRunning: Bool,
-            strength: Int,
             selectedMicUID: String,
             availableMics: [MicDevice],
             driverInstalled: Bool,
             bridgeReady: Bool,
-            dylibAvailable: Bool,
             statusMessage: String
         ) {
             self.isEnabled = isEnabled
             self.isRunning = isRunning
-            self.strength = strength
             self.selectedMicUID = selectedMicUID
             self.availableMics = availableMics
             self.driverInstalled = driverInstalled
             self.bridgeReady = bridgeReady
-            self.dylibAvailable = dylibAvailable
             self.statusMessage = statusMessage
         }
     }
 
     private static let enabledPrefKey = "sottoEnabled"
-    private static let strengthPrefKey = "sottoStrength"
     private static let micUIDPrefKey = "sottoMicUID"
 
     private let audioSystem = CoreAudioSystem()
     private let deviceMonitor: DeviceMonitor
     private var engine: AudioEngine?
     private var isEngineRunning = false
+    private var isVirtualMicInUse = false
+    private var watchedVirtualMicID: AudioDeviceID?
+    private var virtualMicListenerBlock: AudioObjectPropertyListenerBlock?
     private var lastErrorMessage: String?
 
     public var onStatusChanged: (() -> Void)?
@@ -54,20 +52,6 @@ public final class NoiseCancellingController {
     public var isEnabled: Bool {
         get { UserDefaults.standard.bool(forKey: Self.enabledPrefKey) }
         set { UserDefaults.standard.set(newValue, forKey: Self.enabledPrefKey) }
-    }
-
-    public var strength: Int {
-        get {
-            if UserDefaults.standard.object(forKey: Self.strengthPrefKey) == nil {
-                return 90
-            }
-            return max(0, min(100, UserDefaults.standard.integer(forKey: Self.strengthPrefKey)))
-        }
-        set {
-            let clamped = max(0, min(100, newValue))
-            UserDefaults.standard.set(clamped, forKey: Self.strengthPrefKey)
-            engine?.strength = clamped
-        }
     }
 
     public var savedMicUID: String? {
@@ -81,14 +65,35 @@ public final class NoiseCancellingController {
             Task { @MainActor [weak self] in
                 guard let self, self.isEnabled else { return }
                 self.savedMicUID = fallback.uid
-                self.restartIfEnabled()
+                if self.isEngineRunning {
+                    self.stopPipeline()
+                    self.syncPipelineWithVirtualMicDemand()
+                } else {
+                    self.onStatusChanged?()
+                }
             }
         }
         deviceMonitor.onDevicesRefreshed = { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.onStatusChanged?()
+                guard let self else { return }
+                if self.isEnabled {
+                    self.installVirtualMicListenerIfNeeded()
+                    self.syncPipelineWithVirtualMicDemand()
+                } else {
+                    self.onStatusChanged?()
+                }
             }
         }
+    }
+
+    /// Pure state transition helper used by both runtime coordination and unit tests.
+    public static func shouldRunPassthrough(
+        enabled: Bool,
+        virtualMicInUse: Bool,
+        bridgeReady: Bool,
+        hasPhysicalMic: Bool
+    ) -> Bool {
+        enabled && virtualMicInUse && bridgeReady && hasPhysicalMic
     }
 
     public func startIfEnabled() {
@@ -108,14 +113,14 @@ public final class NoiseCancellingController {
         let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         switch micStatus {
         case .authorized:
-            startPipeline()
+            armOnDemandPassthrough()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if granted {
                         if self.isEnabled {
-                            self.startPipeline()
+                            self.armOnDemandPassthrough()
                         }
                     } else {
                         self.isEnabled = false
@@ -137,8 +142,9 @@ public final class NoiseCancellingController {
     public func selectMicrophone(uid: String) {
         savedMicUID = uid
         deviceMonitor.select(uid: uid)
-        if isEnabled {
-            restartIfEnabled()
+        if isEnabled && isEngineRunning {
+            stopPipeline()
+            syncPipelineWithVirtualMicDemand()
         } else {
             onStatusChanged?()
         }
@@ -150,8 +156,9 @@ public final class NoiseCancellingController {
             lastErrorMessage = "Driver installed. Wait 1–2s for Core Audio to register Sotto Microphone."
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
                 guard let self else { return }
-                if self.isEnabled && !self.isEngineRunning {
-                    self.startPipeline()
+                if self.isEnabled {
+                    self.installVirtualMicListenerIfNeeded()
+                    self.syncPipelineWithVirtualMicDemand()
                 }
                 self.onStatusChanged?()
             }
@@ -162,8 +169,9 @@ public final class NoiseCancellingController {
     }
 
     public func stop() {
-        engine?.stop()
-        isEngineRunning = false
+        removeVirtualMicListener()
+        isVirtualMicInUse = false
+        stopPipeline()
     }
 
     public func statusSnapshot() -> StatusSnapshot {
@@ -173,53 +181,37 @@ public final class NoiseCancellingController {
             ?? ""
         let driverInstalled = SottoDriverInstaller.isDriverBundlePresent
         let bridgeReady = SottoDriverInstaller.isVirtualMicReady
-        let dylibAvailable = SottoDenoiserBridge.shared.isAvailable
 
         let message: String
         if let err = lastErrorMessage {
             message = err
-        } else if !dylibAvailable {
-            message = "DeepFilterNet3 library not built yet (run scripts/build-sotto.sh)."
         } else if !driverInstalled {
             message = "Install SottoAudio.driver once to create the virtual \"Sotto Microphone\"."
         } else if !bridgeReady {
             message = "Driver installed; waiting for Core Audio (restart Core Audio or wait a moment)."
         } else if isEngineRunning {
             let activeName = mics.first(where: { $0.uid == selected })?.name ?? "Default Mic"
-            message = "Active · Cleaning \"\(activeName)\" → Select \"Sotto Microphone\" in call apps."
+            message = "Active · Forwarding \"\(activeName)\" (choose Voice Isolation in Control Center)."
+        } else if isEnabled {
+            message = "Armed (Idle) · Mic stays off until an app uses \"Sotto Microphone\"."
         } else {
-            message = "Ready · Toggle on and select \"Sotto Microphone\" in Zoom/Meet/Discord."
+            message = "Off · Enable and select \"Sotto Microphone\" in Zoom/Meet/Discord."
         }
 
         return StatusSnapshot(
             isEnabled: isEnabled,
             isRunning: isEngineRunning,
-            strength: strength,
             selectedMicUID: selected,
             availableMics: mics,
             driverInstalled: driverInstalled,
             bridgeReady: bridgeReady,
-            dylibAvailable: dylibAvailable,
             statusMessage: message
         )
     }
 
-    // MARK: - Private
+    // MARK: - On-Demand Core Audio Activity Tracking
 
-    private func restartIfEnabled() {
-        stop()
-        if isEnabled {
-            startPipeline()
-        }
-    }
-
-    private func startPipeline() {
-        guard SottoDenoiserBridge.shared.isAvailable else {
-            isEnabled = false
-            lastErrorMessage = "libsotto_denoiser.dylib missing (run scripts/build-sotto.sh)."
-            onStatusChanged?()
-            return
-        }
+    private func armOnDemandPassthrough() {
         guard SottoDriverInstaller.isVirtualMicReady else {
             isEnabled = false
             lastErrorMessage = SottoDriverInstaller.isDriverBundlePresent
@@ -235,22 +227,98 @@ public final class NoiseCancellingController {
             return
         }
 
+        deviceMonitor.select(uid: mic.uid)
+        savedMicUID = mic.uid
+        installVirtualMicListenerIfNeeded()
+        syncPipelineWithVirtualMicDemand()
+    }
+
+    private func installVirtualMicListenerIfNeeded() {
+        let currentID = AudioEngine.deviceID(uid: AudioEngine.virtualMicUID)
+        if currentID == watchedVirtualMicID, virtualMicListenerBlock != nil {
+            return
+        }
+        removeVirtualMicListener()
+        guard let micID = currentID else { return }
+
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.syncPipelineWithVirtualMicDemand()
+            }
+        }
+        let st = AudioObjectAddPropertyListenerBlock(micID, &addr, DispatchQueue.main, block)
+        if st == noErr {
+            watchedVirtualMicID = micID
+            virtualMicListenerBlock = block
+        }
+    }
+
+    private func removeVirtualMicListener() {
+        guard let micID = watchedVirtualMicID, let block = virtualMicListenerBlock else {
+            watchedVirtualMicID = nil
+            virtualMicListenerBlock = nil
+            return
+        }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectRemovePropertyListenerBlock(micID, &addr, DispatchQueue.main, block)
+        watchedVirtualMicID = nil
+        virtualMicListenerBlock = nil
+    }
+
+    private func syncPipelineWithVirtualMicDemand() {
+        isVirtualMicInUse = AudioEngine.isVirtualMicRunning()
+        let bridgeReady = SottoDriverInstaller.isVirtualMicReady
+        let physicalMic = deviceMonitor.preferredInitialDevice(savedUID: savedMicUID)
+
+        let wantRunning = Self.shouldRunPassthrough(
+            enabled: isEnabled,
+            virtualMicInUse: isVirtualMicInUse,
+            bridgeReady: bridgeReady,
+            hasPhysicalMic: physicalMic != nil
+        )
+
+        if wantRunning {
+            if !isEngineRunning, let mic = physicalMic {
+                startPipeline(mic: mic)
+            } else {
+                onStatusChanged?()
+            }
+        } else {
+            if isEngineRunning {
+                stopPipeline()
+            }
+            onStatusChanged?()
+        }
+    }
+
+    private func startPipeline(mic: MicDevice) {
         do {
             if engine == nil {
-                engine = try AudioEngine()
+                engine = AudioEngine()
             }
-            engine?.strength = strength
-            engine?.bypass = false
             deviceMonitor.select(uid: mic.uid)
             savedMicUID = mic.uid
             try engine?.start(micUID: mic.uid)
             isEngineRunning = true
             lastErrorMessage = nil
         } catch {
-            isEnabled = false
             isEngineRunning = false
             lastErrorMessage = error.localizedDescription
         }
         onStatusChanged?()
+    }
+
+    private func stopPipeline() {
+        engine?.stop()
+        isEngineRunning = false
     }
 }

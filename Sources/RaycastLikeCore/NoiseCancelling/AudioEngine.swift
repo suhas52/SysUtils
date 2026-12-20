@@ -1,29 +1,35 @@
 import AudioToolbox
+import AVFoundation
 import CoreAudio
 import Foundation
 import os
 import RaycastLikeAudioRT
 
-/// Captures the chosen physical mic, denoises each 10 ms hop on a real-time DSP
-/// thread using `DeepFilterNet3`, and writes cleaned audio into the hidden
-/// `"Sotto Bridge"` output device so `SottoAudio.driver` presents `"Sotto Microphone"`.
+/// Captures the chosen physical microphone through `AVAudioEngine` (so macOS attaches
+/// Control Center's Mic Mode — including Apple **Voice Isolation**) and writes the
+/// processed mono 48 kHz stream into the hidden `"Sotto Bridge"` output device so
+/// `SottoAudio.driver` presents `"Sotto Microphone"`.
+///
+/// Designed to run **strictly on-demand**: while no external application is actively
+/// reading `"Sotto Microphone"`, `AudioEngine` remains stopped so macOS shows no
+/// orange microphone indicator in the menu bar.
 public final class AudioEngine: @unchecked Sendable {
     public enum EngineError: Error, LocalizedError, Sendable {
-        case denoiserUnavailable
         case deviceNotFound(String)
+        case audioUnitUnavailable
         case ioProcFailed(OSStatus)
-        case hopMismatch(Int)
+        case avEngineStartFailed(String)
 
         public var errorDescription: String? {
             switch self {
-            case .denoiserUnavailable:
-                return "libsotto_denoiser.dylib could not be loaded"
             case .deviceNotFound(let uid):
                 return "Audio device not found (\(uid))"
+            case .audioUnitUnavailable:
+                return "AVAudioEngine input AudioUnit unavailable"
             case .ioProcFailed(let status):
                 return "Core Audio IOProc failed (status \(status))"
-            case .hopMismatch(let hop):
-                return "Unexpected denoiser hop size \(hop)"
+            case .avEngineStartFailed(let reason):
+                return "Audio capture failed to start (\(reason))"
             }
         }
     }
@@ -37,218 +43,201 @@ public final class AudioEngine: @unchecked Sendable {
     }
 
     private let hop = 480
-    private let sr = 48000.0
+    private let targetSampleRate = 48000.0
     public static let bridgeUID = "SottoBridge"
     public static let virtualMicUID = "SottoMicrophone"
 
-    private let chain: DspChain
-    private let denoiser: DFNDenoiser
-    public let watchdog = SottoWatchdog()
-    private let watchdogLock = NSLock()
-
-    private var ringIn: OpaquePointer?
     private var ringOut: OpaquePointer?
     private var resampler: OpaquePointer?
+    private var resamplerRate: Double = 48000.0
     private var monoScratch: UnsafeMutableBufferPointer<Float>?
     private var rsScratch: UnsafeMutableBufferPointer<Float>?
-    private var dspScratch: UnsafeMutableBufferPointer<Float>?
 
-    private var micID = AudioDeviceID(0)
+    private var avEngine: AVAudioEngine?
     private var bridgeID = AudioDeviceID(0)
-    private var micProc: AudioDeviceIOProcID?
     private var bridgeProc: AudioDeviceIOProcID?
-
-    private var dspThread: Thread?
-    private let wake = DispatchSemaphore(value: 0)
-    private let dspExited = DispatchSemaphore(value: 0)
+    private let stateLock = NSLock()
     private let runningFlag = OSAllocatedUnfairLock(initialState: false)
-    private var micChannels = 1
-    private var micRate = 48000.0
 
-    public var strength: Int = 90 {
-        didSet { chain.requestStrength(strength) }
-    }
-
-    public var bypass: Bool = false {
-        didSet { chain.setBypass(bypass) }
-    }
-
-    public init() throws {
-        guard let d = DFNDenoiser() else {
-            throw EngineError.denoiserUnavailable
-        }
-        denoiser = d
-        chain = DspChain(denoiser: d)
-        chain.requestStrength(strength)
-    }
+    public init() {}
 
     deinit {
         stop()
     }
 
+    /// Starts forwarding from `micUID` through macOS's `AVAudioEngine` input pipeline
+    /// (enabling Control Center Mic Mode / Voice Isolation) into `SottoBridge`.
     public func start(micUID: String) throws {
         stop()
-        guard denoiser.hopSize == hop else {
-            throw EngineError.hopMismatch(denoiser.hopSize)
-        }
-        guard let mic = Self.deviceID(uid: micUID) else {
+
+        guard let micID = Self.deviceID(uid: micUID) else {
             throw EngineError.deviceNotFound(micUID)
         }
         guard let bridge = Self.deviceID(uid: Self.bridgeUID) else {
             throw EngineError.deviceNotFound(Self.bridgeUID)
         }
 
-        micID = mic
         bridgeID = bridge
-        (micRate, micChannels) = Self.inputFormat(mic)
 
-        guard let rIn = spsc_create(UInt32(hop * 16)),
-              let rOut = spsc_create(UInt32(hop * 16)) else {
+        guard let rOut = spsc_create(UInt32(hop * 16)) else {
             throw EngineError.ioProcFailed(-1)
         }
-        ringIn = rIn
         ringOut = rOut
 
-        if micRate != sr {
-            resampler = rs_create(micRate, sr)
-        }
-
-        let maxCapture = 8192
-        let rsCap = Int((Double(maxCapture) * sr / micRate).rounded(.up)) + 64
+        let maxCapture = 16384
         let mono = UnsafeMutableBufferPointer<Float>.allocate(capacity: maxCapture)
         mono.initialize(repeating: 0)
         monoScratch = mono
 
-        let rsBuf = UnsafeMutableBufferPointer<Float>.allocate(capacity: rsCap)
+        let rsBuf = UnsafeMutableBufferPointer<Float>.allocate(capacity: maxCapture * 4)
         rsBuf.initialize(repeating: 0)
         rsScratch = rsBuf
 
-        let dspBuf = UnsafeMutableBufferPointer<Float>.allocate(capacity: hop)
-        dspBuf.initialize(repeating: 0)
-        dspScratch = dspBuf
-
-        runningFlag.withLock { $0 = true }
-        let thread = Thread { [unowned self] in
-            self.dspLoop()
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        guard let audioUnit = inputNode.audioUnit else {
+            releaseResources()
+            throw EngineError.audioUnitUnavailable
         }
-        thread.name = "com.suhas.RaycastLike.sotto.dsp"
-        thread.qualityOfService = .userInteractive
-        thread.start()
-        dspThread = thread
+
+        var selectedID = micID
+        let setDevStatus = AudioUnitSetProperty(
+            audioUnit,
+            kAudioOutputUnitProperty_CurrentDevice,
+            kAudioUnitScope_Global,
+            0,
+            &selectedID,
+            UInt32(MemoryLayout<AudioDeviceID>.size)
+        )
+        guard setDevStatus == noErr else {
+            releaseResources()
+            throw EngineError.ioProcFailed(setDevStatus)
+        }
+
+        let hwFormat = inputNode.outputFormat(forBus: 0)
+        let initialRate = hwFormat.sampleRate > 0 ? hwFormat.sampleRate : Self.inputFormat(micID).0
+        if initialRate != targetSampleRate {
+            resampler = rs_create(initialRate, targetSampleRate)
+            resamplerRate = initialRate
+        } else {
+            resampler = nil
+            resamplerRate = targetSampleRate
+        }
+
+        let ringBox = SendablePointer(value: rOut)
+        let monoBox = SendableFloatBuffer(buffer: mono)
+        let rsBox = SendableFloatBuffer(buffer: rsBuf)
+        let engineBox = UncheckedSendableRef(self)
+
+        inputNode.installTap(onBus: 0, bufferSize: AVAudioFrameCount(hop), format: nil) { buffer, _ in
+            engineBox.value.handleTapBuffer(
+                buffer,
+                ring: ringBox.value,
+                mono: monoBox.buffer,
+                rsOut: rsBox.buffer
+            )
+        }
+
+        avEngine = engine
 
         do {
-            try installMicProc()
             try installBridgeProc()
+            engine.prepare()
+            try engine.start()
         } catch {
             stop()
-            throw error
+            if let engineError = error as? EngineError {
+                throw engineError
+            }
+            throw EngineError.avEngineStartFailed(error.localizedDescription)
         }
 
-        AudioDeviceStart(bridgeID, bridgeProc)
-        AudioDeviceStart(micID, micProc)
+        let startRC = AudioDeviceStart(bridgeID, bridgeProc)
+        if startRC != noErr {
+            stop()
+            throw EngineError.ioProcFailed(startRC)
+        }
+        runningFlag.withLock { $0 = true }
     }
 
+    /// Stops capture and tears down `AVAudioEngine` + `SottoBridge` output so no
+    /// microphone indicator remains active.
     public func stop() {
-        let wasRunning = runningFlag.withLock { running -> Bool in
-            defer { running = false }
-            return running
-        }
-        guard wasRunning else {
-            releaseResources()
-            return
+        runningFlag.withLock { $0 = false }
+
+        if let engine = avEngine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            avEngine = nil
         }
 
-        if let p = micProc {
-            AudioDeviceStop(micID, p)
-            AudioDeviceDestroyIOProcID(micID, p)
-            micProc = nil
-        }
-        if let p = bridgeProc {
-            AudioDeviceStop(bridgeID, p)
-            AudioDeviceDestroyIOProcID(bridgeID, p)
+        if let proc = bridgeProc {
+            AudioDeviceStop(bridgeID, proc)
+            AudioDeviceDestroyIOProcID(bridgeID, proc)
             bridgeProc = nil
-        }
-
-        wake.signal()
-        if dspThread != nil {
-            dspExited.wait()
-            dspThread = nil
         }
 
         releaseResources()
     }
 
-    public func currentWatchdogState(now: TimeInterval) -> SottoWatchdogState {
-        watchdogLock.withLock {
-            watchdog.tick(now: now)
-            if watchdog.shouldBypass && !bypass {
-                chain.setBypass(true)
-            }
-            return watchdog.state
+    private func handleTapBuffer(
+        _ buffer: AVAudioPCMBuffer,
+        ring: OpaquePointer,
+        mono: UnsafeMutableBufferPointer<Float>,
+        rsOut: UnsafeMutableBufferPointer<Float>
+    ) {
+        let frames = min(Int(buffer.frameLength), mono.count)
+        let ch = Int(buffer.format.channelCount)
+        guard frames > 0, ch > 0, let channelData = buffer.floatChannelData else {
+            return
         }
-    }
 
-    private func releaseResources() {
-        if let r = ringIn { spsc_destroy(r); ringIn = nil }
-        if let r = ringOut { spsc_destroy(r); ringOut = nil }
-        if let r = resampler { rs_destroy(r); resampler = nil }
-        monoScratch?.deallocate(); monoScratch = nil
-        rsScratch?.deallocate(); rsScratch = nil
-        dspScratch?.deallocate(); dspScratch = nil
-    }
-
-    // MARK: - Real-time Audio Callbacks
-
-    private func installMicProc() throws {
-        guard let ringIn, let monoScratch, let rsScratch else {
-            throw EngineError.ioProcFailed(-1)
-        }
-        let ring = SendablePointer(value: ringIn)
-        let rs = resampler.map(SendablePointer.init(value:))
-        let mono = SendableFloatBuffer(buffer: monoScratch)
-        let rsOut = SendableFloatBuffer(buffer: rsScratch)
-        let ch = micChannels
-        let wakeSem = self.wake
-
-        let rc = AudioDeviceCreateIOProcIDWithBlock(&micProc, micID, nil) { _, inData, _, _, _ in
-            guard let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inData)).first,
-                  let data = abl.mData else {
-                return
-            }
-            let totalSamples = Int(abl.mDataByteSize) / MemoryLayout<Float>.size
-            let frames = ch > 0 ? totalSamples / ch : totalSamples
-            guard frames > 0, frames <= mono.buffer.count else { return }
-
-            let ptr = data.assumingMemoryBound(to: Float.self)
-            let monoPtr = mono.buffer.baseAddress!
-            if ch == 1 {
-                monoPtr.update(from: ptr, count: frames)
-            } else {
-                for i in 0..<frames {
-                    var acc: Float = 0
-                    for c in 0..<ch {
-                        acc += ptr[i * ch + c]
-                    }
-                    monoPtr[i] = acc / Float(ch)
+        let monoPtr = mono.baseAddress!
+        if ch == 1 {
+            monoPtr.update(from: channelData[0], count: frames)
+        } else if buffer.format.isInterleaved {
+            let interleaved = channelData[0]
+            for i in 0..<frames {
+                var acc: Float = 0
+                for c in 0..<ch {
+                    acc += interleaved[i * ch + c]
                 }
+                monoPtr[i] = acc / Float(ch)
             }
+        } else {
+            for i in 0..<frames {
+                var acc: Float = 0
+                for c in 0..<ch {
+                    acc += channelData[c][i]
+                }
+                monoPtr[i] = acc / Float(ch)
+            }
+        }
 
-            if let rs {
-                let n = rs_process(
-                    rs.value,
+        let sr = buffer.format.sampleRate
+        if sr != targetSampleRate {
+            let activeResampler: OpaquePointer? = stateLock.withLock {
+                if resampler == nil || resamplerRate != sr {
+                    if let existing = resampler {
+                        rs_destroy(existing)
+                    }
+                    resampler = rs_create(sr, targetSampleRate)
+                    resamplerRate = sr
+                }
+                return resampler
+            }
+            if let activeResampler {
+                let produced = rs_process(
+                    activeResampler,
                     monoPtr,
                     UInt32(frames),
-                    rsOut.buffer.baseAddress,
-                    UInt32(rsOut.buffer.count)
+                    rsOut.baseAddress,
+                    UInt32(rsOut.count)
                 )
-                _ = spsc_write(ring.value, rsOut.buffer.baseAddress, n)
-            } else {
-                _ = spsc_write(ring.value, monoPtr, UInt32(frames))
+                _ = spsc_write(ring, rsOut.baseAddress, produced)
             }
-            wakeSem.signal()
-        }
-        if rc != noErr {
-            throw EngineError.ioProcFailed(rc)
+        } else {
+            _ = spsc_write(ring, monoPtr, UInt32(frames))
         }
     }
 
@@ -275,40 +264,22 @@ public final class AudioEngine: @unchecked Sendable {
         }
     }
 
-    private func dspLoop() {
-        guard let ringIn, let ringOut, let dspScratch else {
-            dspExited.signal()
-            return
-        }
-
-        while runningFlag.withLock({ $0 }) {
-            wake.wait()
-            while runningFlag.withLock({ $0 }), spsc_fill(ringIn) >= UInt32(hop) {
-                let n = spsc_read(ringIn, dspScratch.baseAddress, UInt32(hop))
-                if n < UInt32(hop) { break }
-
-                let input = Array(UnsafeBufferPointer(start: dspScratch.baseAddress, count: hop))
-                var energy: Float = 0
-                for sample in input {
-                    energy += sample * sample
-                }
-
-                let t0 = CFAbsoluteTimeGetCurrent()
-                let out = chain.processHop(input)
-                let elapsed = CFAbsoluteTimeGetCurrent() - t0
-
-                watchdogLock.withLock {
-                    watchdog.recordCapture(energy: energy)
-                    watchdog.recordHopTime(elapsed)
-                }
-
-                _ = out.withUnsafeBufferPointer {
-                    spsc_write(ringOut, $0.baseAddress, UInt32(hop))
-                }
+    private func releaseResources() {
+        stateLock.withLock {
+            if let r = resampler {
+                rs_destroy(r)
+                resampler = nil
             }
+            resamplerRate = targetSampleRate
         }
-
-        dspExited.signal()
+        if let r = ringOut {
+            spsc_destroy(r)
+            ringOut = nil
+        }
+        monoScratch?.deallocate()
+        monoScratch = nil
+        rsScratch?.deallocate()
+        rsScratch = nil
     }
 
     // MARK: - Core Audio Helpers
@@ -348,4 +319,23 @@ public final class AudioEngine: @unchecked Sendable {
         }
         return (48000.0, 1)
     }
+
+    /// Returns `true` when any application is actively running audio I/O on `"Sotto Microphone"`.
+    public static func isVirtualMicRunning() -> Bool {
+        guard let dev = deviceID(uid: virtualMicUID) else { return false }
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let st = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &running)
+        return st == noErr && running != 0
+    }
+}
+
+private struct UncheckedSendableRef<T: AnyObject>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
 }

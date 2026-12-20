@@ -927,20 +927,6 @@ struct MouseEnhancementsTests {
 
 @Suite("NoiseCancelling (Sotto)")
 struct NoiseCancellingTests {
-    private final class MockDenoiser: DenoiseProcessing, @unchecked Sendable {
-        let hopSize = 480
-        var lastAttenDb: Float?
-        var resetCount = 0
-        var shouldFail = false
-
-        func setAttenLimitDb(_ db: Float) { lastAttenDb = db }
-        func reset() { resetCount += 1 }
-        func process(_ input: [Float]) -> [Float]? {
-            if shouldFail { return nil }
-            return input.map { $0 * 0.5 }
-        }
-    }
-
     private final class MockAudioSystem: AudioSystem, @unchecked Sendable {
         var devices: [MicDevice]
         var defaultUID: String
@@ -989,29 +975,46 @@ struct NoiseCancellingTests {
         #expect(produced >= 450 && produced <= 512)
     }
 
-    @Test("DspChain maps strength, applies reset/bypass, and fails open on denoiser errors")
-    func dspChainBehavior() {
-        let mock = MockDenoiser()
-        let chain = DspChain(denoiser: mock)
-        let hop = [Float](repeating: 1.0, count: 480)
+    @Test("On-demand passthrough activates only when enabled, bridge is ready, and virtual mic is in use")
+    @MainActor
+    func onDemandPassthroughPolicy() {
+        // Disabled: stays off even if virtual mic is read
+        #expect(NoiseCancellingController.shouldRunPassthrough(
+            enabled: false,
+            virtualMicInUse: true,
+            bridgeReady: true,
+            hasPhysicalMic: true
+        ) == false)
 
-        chain.requestStrength(90)
-        chain.requestReset()
-        let denoised = chain.processHop(hop)
-        #expect(mock.lastAttenDb == Float(90) * 0.4)
-        #expect(mock.resetCount == 1)
-        #expect(denoised == [Float](repeating: 0.5, count: 480))
+        // Armed & idle (no app reading Sotto Microphone): stays off so menu-bar mic dot stays hidden
+        #expect(NoiseCancellingController.shouldRunPassthrough(
+            enabled: true,
+            virtualMicInUse: false,
+            bridgeReady: true,
+            hasPhysicalMic: true
+        ) == false)
 
-        chain.requestStrength(100)
-        _ = chain.processHop(hop)
-        #expect(mock.lastAttenDb == 100.0)
+        // External app actively reading Sotto Microphone: starts passthrough
+        #expect(NoiseCancellingController.shouldRunPassthrough(
+            enabled: true,
+            virtualMicInUse: true,
+            bridgeReady: true,
+            hasPhysicalMic: true
+        ) == true)
 
-        chain.setBypass(true)
-        #expect(chain.processHop(hop) == hop)
-
-        chain.setBypass(false)
-        mock.shouldFail = true
-        #expect(chain.processHop(hop) == hop)
+        // Missing bridge or physical mic: stays off
+        #expect(NoiseCancellingController.shouldRunPassthrough(
+            enabled: true,
+            virtualMicInUse: true,
+            bridgeReady: false,
+            hasPhysicalMic: true
+        ) == false)
+        #expect(NoiseCancellingController.shouldRunPassthrough(
+            enabled: true,
+            virtualMicInUse: true,
+            bridgeReady: true,
+            hasPhysicalMic: false
+        ) == false)
     }
 
     @Test("DeviceMonitor hides Sotto virtual devices and falls back on unplug")
@@ -1038,38 +1041,5 @@ struct NoiseCancellingTests {
 
         #expect(rebuiltBox.withLock { $0 }?.uid == "builtin-mic")
         #expect(monitor.selectedUID == "builtin-mic")
-    }
-
-    @Test("Watchdog triggers hard bypass on sustained overload and recovers after cooldown")
-    func watchdogBypassAndRecovery() {
-        let wd = SottoWatchdog()
-        for i in 0..<25 {
-            wd.recordCapture(energy: 1.0)
-            wd.recordHopTime(0.009)
-            wd.tick(now: Double(i) * 0.01)
-        }
-        #expect(wd.shouldBypass == true)
-        #expect(wd.state == .overloadHard)
-
-        for i in 0..<60 {
-            wd.recordCapture(energy: 1.0)
-            wd.recordHopTime(0.001)
-            wd.tick(now: 35.0 + Double(i) * 0.01)
-        }
-        #expect(wd.shouldBypass == false)
-        #expect(wd.state == .ok)
-    }
-
-    @Test("DFNDenoiser loads libsotto_denoiser.dylib when built and denoises a 480-sample hop")
-    func dfnDenoiserDynamicLoad() throws {
-        guard SottoDenoiserBridge.shared.isAvailable else {
-            return
-        }
-        let denoiser = try #require(DFNDenoiser())
-        #expect(denoiser.hopSize == 480)
-        denoiser.setAttenLimitDb(36.0)
-        let input = [Float](repeating: 0.0, count: 480)
-        let output = try #require(denoiser.process(input))
-        #expect(output.count == 480)
     }
 }

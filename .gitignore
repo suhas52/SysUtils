@@ -1,6 +1,5 @@
 .build/
 build/
-Vendor/SottoDenoiser/target/
 Vendor/SottoDriver/build/
 .DS_Store
 *.xcodeproj

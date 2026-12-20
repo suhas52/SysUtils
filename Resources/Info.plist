@@ -25,7 +25,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>RaycastLike needs microphone access to run local DeepFilterNet3 noise cancellation for your Sotto virtual microphone.</string>
+    <string>RaycastLike needs microphone access to forward your selected microphone with Apple Voice Isolation to the Sotto virtual microphone.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

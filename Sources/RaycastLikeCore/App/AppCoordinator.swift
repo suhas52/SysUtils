@@ -339,12 +339,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                         sottoStatus: NoiseCancellingController.StatusSnapshot(
                             isEnabled: false,
                             isRunning: false,
-                            strength: 90,
                             selectedMicUID: "",
                             availableMics: [],
                             driverInstalled: false,
                             bridgeReady: false,
-                            dylibAvailable: false,
                             statusMessage: ""
                         ),
                         indexedAppCount: 0,
@@ -397,9 +395,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             },
             onSelectSottoMic: { [weak self] uid in
                 self?.noiseCancellingController.selectMicrophone(uid: uid)
-            },
-            onSetSottoStrength: { [weak self] strength in
-                self?.noiseCancellingController.strength = strength
             },
             onInstallSottoDriver: { [weak self] in
                 self?.noiseCancellingController.installDriverAndRefresh()
