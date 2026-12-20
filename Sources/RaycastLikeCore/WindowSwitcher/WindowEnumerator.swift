@@ -31,30 +31,29 @@ public struct SwitchableWindow: @unchecked Sendable {
 /// and raises/focuses the selected window using Accessibility (`AXUIElement`) + `NSRunningApplication`.
 @MainActor
 public enum WindowEnumerator {
-    /// Captures all eligible standard windows on the active Space of the current display.
+    /// Captures all eligible standard windows on the active Space of the current display,
+    /// ordered front-to-back (most-recently-used first).
     ///
-    /// - Uses SkyLight Space filtering (`CGSCopySpacesForWindows` + `CGSCopyManagedDisplaySpaces`)
-    ///   when available so windows from other Spaces never appear while minimized windows on the
-    ///   current Space remain reachable.
-    /// - Falls back to public `.optionOnScreenOnly` + display-bounds filtering if SkyLight symbols
-    ///   are unavailable.
+    /// - Queries `.optionOnScreenOnly` first so invisible AppKit/Metal backing windows (`onScreen=false`)
+    ///   never pollute the top of the MRU list (a known issue with Kitty, Electron, and menu-bar shadows).
+    /// - Optionally appends minimized/hidden windows belonging to the active Space when SkyLight is available.
+    /// - Ensures the frontmost application's focused window sits at index `0` when present.
     public static func currentSpaceWindows() -> [SwitchableWindow] {
         let currentScreen = activeScreen()
         let activeSpace = SkyLightBridge.shared.activeSpaceID(for: currentScreen)
         let useSkyLight = SkyLightBridge.shared.isAvailable && activeSpace != nil
 
-        let options: CGWindowListOption = useSkyLight
-            ? [.optionAll, .excludeDesktopElements]
-            : [.optionOnScreenOnly, .excludeDesktopElements]
-
-        guard let rawList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return []
-        }
+        let onScreenList = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let allList: [[String: Any]] = useSkyLight
+            ? ((CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? [])
+            : []
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let activeScreenCGRect = currentScreen.map(cgRect(for:))
+        let frontmostApp = NSWorkspace.shared.frontmostApplication
+        let frontmostPID = frontmostApp?.processIdentifier
+        let frontmostFocusedWindowID = frontmostPID.flatMap { focusedWindowID(for: $0) }
 
-        // Cache AX window lookup + running app metadata per PID during a single enumeration pass.
         var axWindowsByPID: [pid_t: [CGWindowID: AXWindowMeta]] = [:]
         var runningAppsByPID: [pid_t: NSRunningApplication] = [:]
         var iconCacheByPID: [pid_t: NSImage] = [:]
@@ -62,27 +61,31 @@ public enum WindowEnumerator {
         var results: [SwitchableWindow] = []
         var seenWindowIDs = Set<CGWindowID>()
 
-        for info in rawList {
+        func processWindowInfo(_ info: [String: Any], requireMinimizedOrHidden: Bool) {
             guard let windowNumber = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
                   layer == 0,
                   pid != ownPID else {
-                continue
+                return
+            }
+
+            if let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha <= 0.01 {
+                return
             }
 
             let windowID = CGWindowID(windowNumber)
-            guard seenWindowIDs.insert(windowID).inserted else { continue }
+            guard seenWindowIDs.insert(windowID).inserted else { return }
 
-            // Filter tiny helper windows (e.g. invisible 1x1 or tooltip windows).
-            if let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-               let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary) {
-                if bounds.width < 50 || bounds.height < 50 {
-                    continue
-                }
-                if !useSkyLight, let screenRect = activeScreenCGRect, !bounds.intersects(screenRect) {
-                    continue
-                }
+            guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  bounds.width >= 50,
+                  bounds.height >= 50 else {
+                return
+            }
+
+            if !useSkyLight, let screenRect = activeScreenCGRect, !bounds.intersects(screenRect) {
+                return
             }
 
             let app: NSRunningApplication
@@ -92,24 +95,18 @@ public enum WindowEnumerator {
                 runningAppsByPID[pid] = resolved
                 app = resolved
             } else {
-                continue
+                return
             }
 
-            // Skip background agents / status bar daemons.
-            guard app.activationPolicy == .regular else { continue }
+            guard app.activationPolicy == .regular else { return }
 
-            // Strictly filter out windows belonging to other Spaces.
             if useSkyLight, let activeSpace {
                 guard let spaces = SkyLightBridge.shared.spaceIDs(for: windowID),
                       spaces.contains(activeSpace) else {
-                    continue
+                    return
                 }
             }
 
-            // Inspect Accessibility windows for this PID so we get:
-            // 1) Exact AXUIElement to raise this specific window among multiple windows of the app.
-            // 2) Standard-window subrole filtering (excludes Finder's desktop canvas & transient sheets).
-            // 3) Window title without needing Screen Recording permission.
             let axMap: [CGWindowID: AXWindowMeta]
             if let cachedMap = axWindowsByPID[pid] {
                 axMap = cachedMap
@@ -121,18 +118,21 @@ public enum WindowEnumerator {
 
             let axMeta = axMap[windowID]
             if !axMap.isEmpty {
-                // If AX enumerated windows for this app, require a matching standard window
-                // (or dialog) so hidden helper/desktop windows are excluded cleanly.
-                guard let axMeta, axMeta.isSwitchable else { continue }
+                guard let axMeta, axMeta.isSwitchable else { return }
+            }
+
+            if requireMinimizedOrHidden {
+                let isMinimized = axMeta?.isMinimized ?? false
+                guard isMinimized || app.isHidden else { return }
             }
 
             let cgTitle = (info[kCGWindowName as String] as? String) ?? ""
             let title = (axMeta?.title.isEmpty == false) ? axMeta!.title : cgTitle
             let appName = app.localizedName ?? (info[kCGWindowOwnerName as String] as? String) ?? "App"
 
-            // Extra guard against Finder's desktop surface if AX metadata wasn't available.
+            // Skip Finder's desktop surface if AX metadata wasn't available.
             if app.bundleIdentifier == "com.apple.finder" && axMeta == nil && title.isEmpty {
-                continue
+                return
             }
 
             let icon: NSImage
@@ -157,7 +157,53 @@ public enum WindowEnumerator {
             )
         }
 
+        // 1. Visible windows on the active Space in guaranteed front-to-back MRU order.
+        for info in onScreenList {
+            processWindowInfo(info, requireMinimizedOrHidden: false)
+        }
+
+        // 2. Append minimized or Cmd+H-hidden windows belonging to this Space.
+        for info in allList {
+            let onScreen = (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue ?? false
+            if !onScreen {
+                processWindowInfo(info, requireMinimizedOrHidden: true)
+            }
+        }
+
+        // 3. Ensure the truly focused window of the frontmost app is at index 0.
+        if let focusedID = frontmostFocusedWindowID,
+           let idx = results.firstIndex(where: { $0.windowID == focusedID }),
+           idx != 0 {
+            let focused = results.remove(at: idx)
+            results.insert(focused, at: 0)
+        } else if let frontmostPID,
+                  let idx = results.firstIndex(where: { $0.pid == frontmostPID && !$0.isMinimized }),
+                  idx != 0,
+                  results[0].pid != frontmostPID {
+            // If frontmost app has a visible window on this Space that wasn't already at index 0,
+            // promote its top window to index 0 so single Cmd+Tab always leaves the current app.
+            let frontWin = results.remove(at: idx)
+            results.insert(frontWin, at: 0)
+        }
+
         return results
+    }
+
+    private static func focusedWindowID(for pid: pid_t) -> CGWindowID? {
+        let appElement = AXUIElementCreateApplication(pid)
+        for attr in [kAXFocusedWindowAttribute as CFString, kAXMainWindowAttribute as CFString] {
+            var raw: CFTypeRef?
+            if AXUIElementCopyAttributeValue(appElement, attr, &raw) == .success,
+               let raw,
+               CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                let winElement = unsafeDowncast(raw, to: AXUIElement.self)
+                var winID: CGWindowID = 0
+                if _AXUIElementGetWindow(winElement, &winID) == .success, winID != 0 {
+                    return winID
+                }
+            }
+        }
+        return nil
     }
 
     /// Focuses and raises `window` (unminimizing it via AX if needed and activating its owning app).

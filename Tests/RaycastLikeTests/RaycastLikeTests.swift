@@ -516,4 +516,12 @@ struct WindowSwitcherTests {
         #expect(sm.isSessionActive == false)
         #expect(sm.commitOnModifierRelease() == nil)
     }
+
+    @Test("Starts at index 0 when frontmost app has no window at top (e.g. Finder desktop)")
+    func startsAtZeroWhenFrontmostAppHasNoWindow() {
+        var sm = WindowSwitcherStateMachine()
+        let effect = sm.step(windowCount: 3, backward: false, startAtIndexZero: true)
+        #expect(effect == .scheduleHoldReveal(selectedIndex: 0))
+        #expect(sm.commitOnModifierRelease() == 0)
+    }
 }

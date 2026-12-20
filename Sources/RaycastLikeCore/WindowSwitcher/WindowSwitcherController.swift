@@ -20,6 +20,7 @@ public final class WindowSwitcherController {
 
     /// Invoked on `Cmd + Tab` / `Cmd + Shift + Tab`.
     public func handleTabPressed(backward: Bool) {
+        var startAtZero = false
         if !stateMachine.isSessionActive {
             let discovered = WindowEnumerator.currentSpaceWindows()
             guard !discovered.isEmpty else {
@@ -27,9 +28,17 @@ public final class WindowSwitcherController {
                 return
             }
             windows = discovered
+            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            if let frontPID, discovered[0].pid != frontPID {
+                startAtZero = true
+            }
         }
 
-        let effect = stateMachine.step(windowCount: windows.count, backward: backward)
+        let effect = stateMachine.step(
+            windowCount: windows.count,
+            backward: backward,
+            startAtIndexZero: startAtZero
+        )
         switch effect {
         case .none:
             onSessionEnded()

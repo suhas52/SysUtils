@@ -28,7 +28,15 @@ public struct WindowSwitcherStateMachine: Sendable {
     public init() {}
 
     /// Processes a `Tab` or arrow step, starting a session if none is active.
-    public mutating func step(windowCount: Int, backward: Bool) -> WindowSwitcherStepEffect {
+    ///
+    /// - Parameter startAtIndexZero: Pass `true` when the currently active app (e.g. Finder desktop
+    ///   with no open Finder windows) is not represented at `windows[0]`, so the first `Cmd + Tab`
+    ///   targets `windows[0]` instead of skipping it.
+    public mutating func step(
+        windowCount: Int,
+        backward: Bool,
+        startAtIndexZero: Bool = false
+    ) -> WindowSwitcherStepEffect {
         if !isSessionActive {
             guard windowCount > 0 else { return .none }
             self.isSessionActive = true
@@ -36,7 +44,7 @@ public struct WindowSwitcherStateMachine: Sendable {
             self.tabPressCount = 1
             self.isOverlayVisible = false
 
-            if windowCount == 1 {
+            if windowCount == 1 || (startAtIndexZero && !backward) {
                 self.selectedIndex = 0
             } else {
                 self.selectedIndex = backward ? (windowCount - 1) : 1
