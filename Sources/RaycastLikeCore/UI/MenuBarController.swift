@@ -4,11 +4,16 @@ import AppKit
 @MainActor
 public final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
+    private let clipboardMenuItem = NSMenuItem(title: "Clipboard History", action: nil, keyEquivalent: "")
+    private let ocrRegionMenuItem = NSMenuItem(title: "OCR Screen Region", action: nil, keyEquivalent: "")
+    private let ocrFullscreenMenuItem = NSMenuItem(title: "OCR Whole Screen", action: nil, keyEquivalent: "")
     private let hyperKeyMenuItem = NSMenuItem(title: "Hyper Key (Caps Lock → ⌃⌥⌘)", action: nil, keyEquivalent: "")
     private let accessibilityMenuItem = NSMenuItem(title: "Accessibility: Checking...", action: nil, keyEquivalent: "")
 
     private let onOpenLauncher: () -> Void
     private let onOpenClipboardHistory: () -> Void
+    private let onRunOcrRegion: () -> Void
+    private let onRunOcrFullscreen: () -> Void
     private let onRefreshApps: () -> Void
     private let onToggleHyperKey: () -> Void
     private let onRequestAccessibility: () -> Void
@@ -16,6 +21,8 @@ public final class MenuBarController: NSObject {
     public init(
         onOpenLauncher: @escaping () -> Void,
         onOpenClipboardHistory: @escaping () -> Void,
+        onRunOcrRegion: @escaping () -> Void,
+        onRunOcrFullscreen: @escaping () -> Void,
         onRefreshApps: @escaping () -> Void,
         onToggleHyperKey: @escaping () -> Void,
         onRequestAccessibility: @escaping () -> Void
@@ -23,11 +30,23 @@ public final class MenuBarController: NSObject {
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.onOpenLauncher = onOpenLauncher
         self.onOpenClipboardHistory = onOpenClipboardHistory
+        self.onRunOcrRegion = onRunOcrRegion
+        self.onRunOcrFullscreen = onRunOcrFullscreen
         self.onRefreshApps = onRefreshApps
         self.onToggleHyperKey = onToggleHyperKey
         self.onRequestAccessibility = onRequestAccessibility
         super.init()
         setupMenu()
+    }
+
+    public func updateCommandShortcuts(
+        clipboard: HotkeySpec?,
+        ocrRegion: HotkeySpec?,
+        ocrFullscreen: HotkeySpec?
+    ) {
+        clipboardMenuItem.title = clipboard.map { "Clipboard History (\($0.displayString))" } ?? "Clipboard History"
+        ocrRegionMenuItem.title = ocrRegion.map { "OCR Screen Region (\($0.displayString))" } ?? "OCR Screen Region"
+        ocrFullscreenMenuItem.title = ocrFullscreen.map { "OCR Whole Screen (\($0.displayString))" } ?? "OCR Whole Screen"
     }
 
     public func setHyperKeyEnabled(_ enabled: Bool) {
@@ -53,9 +72,17 @@ public final class MenuBarController: NSObject {
         openItem.target = self
         menu.addItem(openItem)
 
-        let clipboardItem = NSMenuItem(title: "Clipboard History (⌥V)", action: #selector(handleOpenClipboard), keyEquivalent: "")
-        clipboardItem.target = self
-        menu.addItem(clipboardItem)
+        clipboardMenuItem.target = self
+        clipboardMenuItem.action = #selector(handleOpenClipboard)
+        menu.addItem(clipboardMenuItem)
+
+        ocrRegionMenuItem.target = self
+        ocrRegionMenuItem.action = #selector(handleOcrRegion)
+        menu.addItem(ocrRegionMenuItem)
+
+        ocrFullscreenMenuItem.target = self
+        ocrFullscreenMenuItem.action = #selector(handleOcrFullscreen)
+        menu.addItem(ocrFullscreenMenuItem)
 
         let refreshItem = NSMenuItem(title: "Refresh Applications", action: #selector(handleRefresh), keyEquivalent: "r")
         refreshItem.target = self
@@ -87,6 +114,14 @@ public final class MenuBarController: NSObject {
 
     @objc private func handleOpenClipboard() {
         onOpenClipboardHistory()
+    }
+
+    @objc private func handleOcrRegion() {
+        onRunOcrRegion()
+    }
+
+    @objc private func handleOcrFullscreen() {
+        onRunOcrFullscreen()
     }
 
     @objc private func handleRefresh() {

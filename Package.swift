@@ -23,7 +23,8 @@ let package = Package(
                 .linkedFramework("IOKit"),
                 .linkedFramework("AVKit"),
                 .linkedFramework("AVFoundation"),
-                .linkedFramework("QuickLookThumbnailing")
+                .linkedFramework("QuickLookThumbnailing"),
+                .linkedFramework("Vision")
             ]
         ),
         .executableTarget(

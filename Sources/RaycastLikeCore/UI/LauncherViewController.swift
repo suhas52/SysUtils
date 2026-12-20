@@ -16,9 +16,10 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     private let onActivateResult: (SearchResult, String) -> Void
     private let onDismissRequested: () -> Void
     private let onRequestAccessibility: () -> Void
-    private let shortcutForApp: (AppEntry) -> HotkeySpec?
-    private let onSaveAppShortcut: (AppEntry, HotkeySpec) -> Void
-    private let onRemoveAppShortcut: (AppEntry) -> Void
+    private let shortcutForKey: (String) -> HotkeySpec?
+    private let onSaveShortcut: (String, HotkeySpec) -> Void
+    private let onRemoveShortcut: (String) -> Void
+    private let onRunCommand: (LauncherCommand) -> Void
     private let onRevealApp: (AppEntry) -> Void
     private let onCopyText: (String, String) -> Void
     private let onTogglePinClipboardEntry: (ClipboardEntry) -> Void
@@ -36,6 +37,11 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     private let permissionLabel = NSTextField(labelWithString: "Grant Accessibility permission so ⌘Space overrides Spotlight.")
     private let permissionButton = NSButton(title: "Enable ⌘Space", target: nil, action: nil)
     private var permissionBannerHeightConstraint: NSLayoutConstraint?
+
+    private let quickCommandsBar = NSView()
+    private let quickCommandsStack = NSStackView()
+    private var quickCommandButtons: [LauncherCommand.Kind: QuickCommandButton] = [:]
+    private var quickCommandsHeightConstraint: NSLayoutConstraint?
 
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
@@ -55,10 +61,11 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     public init(
         searchEngine: SearchEngine,
         clipboardMediaDirectory: URL,
-        shortcutForApp: @escaping (AppEntry) -> HotkeySpec?,
+        shortcutForKey: @escaping (String) -> HotkeySpec?,
         onActivateResult: @escaping (SearchResult, String) -> Void,
-        onSaveAppShortcut: @escaping (AppEntry, HotkeySpec) -> Void,
-        onRemoveAppShortcut: @escaping (AppEntry) -> Void,
+        onSaveShortcut: @escaping (String, HotkeySpec) -> Void,
+        onRemoveShortcut: @escaping (String) -> Void,
+        onRunCommand: @escaping (LauncherCommand) -> Void,
         onRevealApp: @escaping (AppEntry) -> Void,
         onCopyText: @escaping (String, String) -> Void,
         onTogglePinClipboardEntry: @escaping (ClipboardEntry) -> Void,
@@ -71,10 +78,11 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     ) {
         self.searchEngine = searchEngine
         self.clipboardMediaDirectory = clipboardMediaDirectory
-        self.shortcutForApp = shortcutForApp
+        self.shortcutForKey = shortcutForKey
         self.onActivateResult = onActivateResult
-        self.onSaveAppShortcut = onSaveAppShortcut
-        self.onRemoveAppShortcut = onRemoveAppShortcut
+        self.onSaveShortcut = onSaveShortcut
+        self.onRemoveShortcut = onRemoveShortcut
+        self.onRunCommand = onRunCommand
         self.onRevealApp = onRevealApp
         self.onCopyText = onCopyText
         self.onTogglePinClipboardEntry = onTogglePinClipboardEntry
@@ -166,13 +174,14 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             ? results[tableView.selectedRow].id
             : nil
 
-        switch mode {
+        results = switch mode {
         case .launcher:
-            results = searchEngine.search(query: searchField.stringValue)
+            searchEngine.search(query: searchField.stringValue)
         case .clipboard:
-            results = searchEngine.searchClipboard(query: searchField.stringValue)
+            searchEngine.searchClipboard(query: searchField.stringValue)
         }
         tableView.reloadData()
+        refreshQuickCommandButtons()
 
         emptyStateLabel.isHidden = !results.isEmpty
         updateStatusBadge()
@@ -210,6 +219,17 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         let config = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
         searchIconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Search")?
             .withSymbolConfiguration(config)
+
+        let showQuickBar = (mode == .launcher)
+        quickCommandsBar.isHidden = !showQuickBar
+        quickCommandsHeightConstraint?.constant = showQuickBar ? 40 : 0
+        refreshQuickCommandButtons()
+    }
+
+    private func refreshQuickCommandButtons() {
+        for command in LauncherCommand.all {
+            quickCommandButtons[command.kind]?.updateShortcut(shortcutForKey(command.commandKey))
+        }
     }
 
     /// Updates visibility of the Accessibility permission prompt banner.
@@ -308,6 +328,45 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         let bannerHeight = permissionBanner.heightAnchor.constraint(equalToConstant: accessibilityGranted ? 0 : 38)
         permissionBannerHeightConstraint = bannerHeight
 
+        // Quick-access bar for Clipboard History and OCR commands
+        quickCommandsBar.translatesAutoresizingMaskIntoConstraints = false
+        quickCommandsStack.translatesAutoresizingMaskIntoConstraints = false
+        quickCommandsStack.orientation = .horizontal
+        quickCommandsStack.distribution = .fillEqually
+        quickCommandsStack.spacing = 8
+
+        for command in LauncherCommand.all {
+            let button = QuickCommandButton(
+                command: command,
+                shortcutProvider: { [weak self] in
+                    self?.shortcutForKey(command.commandKey)
+                },
+                onRun: { [weak self] in
+                    self?.onRunCommand(command)
+                },
+                onEditShortcut: { [weak self] in
+                    self?.presentShortcutRecorder(
+                        targetKey: command.commandKey,
+                        title: command.title,
+                        icon: command.iconImage(pointSize: 24)
+                    )
+                },
+                onRemoveShortcut: { [weak self] in
+                    self?.onRemoveShortcut(command.commandKey)
+                    self?.reloadResults(resetSelection: false)
+                    self?.focusSearchInput()
+                }
+            )
+            quickCommandButtons[command.kind] = button
+            quickCommandsStack.addArrangedSubview(button)
+        }
+
+        let quickDivider = makeDivider()
+        quickCommandsBar.addSubview(quickCommandsStack)
+        quickCommandsBar.addSubview(quickDivider)
+        let quickBarHeight = quickCommandsBar.heightAnchor.constraint(equalToConstant: mode == .launcher ? 40 : 0)
+        quickCommandsHeightConstraint = quickBarHeight
+
         // Results table
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ResultColumn"))
         column.resizingMask = .autoresizingMask
@@ -366,6 +425,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         visualEffectView.addSubview(searchContainer)
         visualEffectView.addSubview(topDivider)
         visualEffectView.addSubview(permissionBanner)
+        visualEffectView.addSubview(quickCommandsBar)
         visualEffectView.addSubview(scrollView)
         visualEffectView.addSubview(emptyStateLabel)
         visualEffectView.addSubview(bottomDivider)
@@ -407,7 +467,22 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             permissionButton.trailingAnchor.constraint(equalTo: permissionBanner.trailingAnchor, constant: -14),
             permissionButton.centerYAnchor.constraint(equalTo: permissionBanner.centerYAnchor),
 
-            scrollView.topAnchor.constraint(equalTo: permissionBanner.bottomAnchor, constant: 4),
+            quickCommandsBar.topAnchor.constraint(equalTo: permissionBanner.bottomAnchor),
+            quickCommandsBar.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
+            quickCommandsBar.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
+            quickBarHeight,
+
+            quickCommandsStack.leadingAnchor.constraint(equalTo: quickCommandsBar.leadingAnchor, constant: 14),
+            quickCommandsStack.trailingAnchor.constraint(equalTo: quickCommandsBar.trailingAnchor, constant: -14),
+            quickCommandsStack.topAnchor.constraint(equalTo: quickCommandsBar.topAnchor, constant: 6),
+            quickCommandsStack.bottomAnchor.constraint(equalTo: quickDivider.topAnchor, constant: -6),
+
+            quickDivider.leadingAnchor.constraint(equalTo: quickCommandsBar.leadingAnchor),
+            quickDivider.trailingAnchor.constraint(equalTo: quickCommandsBar.trailingAnchor),
+            quickDivider.bottomAnchor.constraint(equalTo: quickCommandsBar.bottomAnchor),
+            quickDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            scrollView.topAnchor.constraint(equalTo: quickCommandsBar.bottomAnchor, constant: 4),
             scrollView.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor, constant: -4),
@@ -514,8 +589,8 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             appIcon: { [weak self] app in
                 self?.searchEngine.appIndexer.icon(for: app) ?? NSImage()
             },
-            currentShortcut: { [weak self] app in
-                self?.shortcutForApp(app)
+            currentShortcut: { [weak self] key in
+                self?.shortcutForKey(key)
             },
             openApp: { [weak self] app in
                 self?.onActivateResult(
@@ -523,11 +598,17 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
                     query
                 )
             },
-            openShortcutRecorder: { [weak self] app in
-                self?.presentShortcutRecorder(for: app)
+            runCommand: { [weak self] cmd in
+                self?.onActivateResult(
+                    .command(command: cmd, score: 0, launchCount: 0, matchedIndices: []),
+                    query
+                )
             },
-            removeShortcut: { [weak self] app in
-                self?.onRemoveAppShortcut(app)
+            openShortcutRecorder: { [weak self] key, title, icon in
+                self?.presentShortcutRecorder(targetKey: key, title: title, icon: icon)
+            },
+            removeShortcut: { [weak self] key in
+                self?.onRemoveShortcut(key)
                 self?.reloadResults(resetSelection: false)
                 self?.focusSearchInput()
             },
@@ -572,26 +653,25 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         )
     }
 
-    private func presentShortcutRecorder(for app: AppEntry) {
+    private func presentShortcutRecorder(targetKey: String, title: String, icon: NSImage) {
         onRecordingStateChanged(true)
-        let icon = searchEngine.appIndexer.icon(for: app)
-        let existing = shortcutForApp(app)
+        let existing = shortcutForKey(targetKey)
 
         shortcutRecorderOverlay.present(
-            for: app,
+            title: title,
             icon: icon,
             existingShortcut: existing,
-            onSave: { [weak self] targetApp, spec in
+            onSave: { [weak self] spec in
                 guard let self else { return }
                 self.onRecordingStateChanged(false)
-                self.onSaveAppShortcut(targetApp, spec)
+                self.onSaveShortcut(targetKey, spec)
                 self.reloadResults(resetSelection: false)
                 self.focusSearchInput()
             },
-            onClear: { [weak self] targetApp in
+            onClear: { [weak self] in
                 guard let self else { return }
                 self.onRecordingStateChanged(false)
-                self.onRemoveAppShortcut(targetApp)
+                self.onRemoveShortcut(targetKey)
                 self.reloadResults(resetSelection: false)
                 self.focusSearchInput()
             },
@@ -692,9 +772,12 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             ?? ResultCellView(frame: .zero)
         cell.identifier = ResultCellView.reuseIdentifier
         let result = results[row]
-        let shortcut: HotkeySpec? = if case .application(let app, _, _, _) = result {
-            shortcutForApp(app)
-        } else {
+        let shortcut: HotkeySpec? = switch result {
+        case .application(let app, _, _, _):
+            shortcutForKey(app.appKey)
+        case .command(let cmd, _, _, _):
+            shortcutForKey(cmd.commandKey)
+        case .evaluation, .clipboard:
             nil
         }
         cell.configure(
@@ -705,5 +788,159 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             isSelected: row == tableView.selectedRow
         )
         return cell
+    }
+}
+
+/// Interactive pill button inside the launcher's quick-access bar supporting left-click execution
+/// and right-click shortcut setup/removal.
+@MainActor
+private final class QuickCommandButton: NSView {
+    private let command: LauncherCommand
+    private let shortcutProvider: () -> HotkeySpec?
+    private let onRun: () -> Void
+    private let onEditShortcut: () -> Void
+    private let onRemoveShortcut: () -> Void
+
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let shortcutLabel = NSTextField(labelWithString: "")
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false
+
+    init(
+        command: LauncherCommand,
+        shortcutProvider: @escaping () -> HotkeySpec?,
+        onRun: @escaping () -> Void,
+        onEditShortcut: @escaping () -> Void,
+        onRemoveShortcut: @escaping () -> Void
+    ) {
+        self.command = command
+        self.shortcutProvider = shortcutProvider
+        self.onRun = onRun
+        self.onEditShortcut = onEditShortcut
+        self.onRemoveShortcut = onRemoveShortcut
+        super.init(frame: .zero)
+        setupViews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func updateShortcut(_ spec: HotkeySpec?) {
+        if let spec {
+            shortcutLabel.stringValue = spec.displayString
+            shortcutLabel.isHidden = false
+        } else {
+            shortcutLabel.stringValue = ""
+            shortcutLabel.isHidden = true
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateAppearance()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let localPoint = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(localPoint) else { return }
+        onRun()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        let menu = NSMenu()
+        let runItem = NSMenuItem(title: "Run \(command.title)", action: #selector(handleMenuRun), keyEquivalent: "")
+        runItem.target = self
+        menu.addItem(runItem)
+
+        let existing = shortcutProvider()
+        let editTitle = existing == nil
+            ? "Setup Global Shortcut…"
+            : "Change Global Shortcut (\(existing!.displayString))…"
+        let editItem = NSMenuItem(title: editTitle, action: #selector(handleMenuEdit), keyEquivalent: "")
+        editItem.target = self
+        menu.addItem(editItem)
+
+        if existing != nil {
+            let removeItem = NSMenuItem(title: "Remove Global Shortcut", action: #selector(handleMenuRemove), keyEquivalent: "")
+            removeItem.target = self
+            menu.addItem(removeItem)
+        }
+
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    @objc private func handleMenuRun() { onRun() }
+    @objc private func handleMenuEdit() { onEditShortcut() }
+    @objc private func handleMenuRemove() { onRemoveShortcut() }
+
+    private func updateAppearance() {
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(isHovered ? 0.13 : 0.06).cgColor
+        layer?.borderColor = NSColor.separatorColor.withAlphaComponent(isHovered ? 0.65 : 0.35).cgColor
+    }
+
+    private func setupViews() {
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.borderWidth = 0.75
+        updateAppearance()
+        toolTip = "\(command.subtitle) (Right-click to edit shortcut)"
+
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.image = command.iconImage(pointSize: 12)
+        iconView.contentTintColor = .controlAccentColor
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.stringValue = command.shortLabel
+        titleLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        shortcutLabel.translatesAutoresizingMaskIntoConstraints = false
+        shortcutLabel.font = .monospacedSystemFont(ofSize: 10.5, weight: .semibold)
+        shortcutLabel.textColor = .secondaryLabelColor
+        shortcutLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        shortcutLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        let stack = NSStackView(views: [iconView, titleLabel, shortcutLabel])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 14),
+            iconView.heightAnchor.constraint(equalToConstant: 14),
+
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
     }
 }

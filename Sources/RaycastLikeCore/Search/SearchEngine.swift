@@ -31,19 +31,34 @@ public final class SearchEngine: Sendable {
         let usageByKey = (try? database.fetchAllAppUsage()) ?? [:]
 
         if trimmed.isEmpty {
-            return apps
-                .map { app -> (AppEntry, Double, Int) in
-                    let usage = usageByKey[app.appKey]
-                    let score = scorer.usageScore(for: usage, now: now)
-                    return (app, score, usage?.launchCount ?? 0)
-                }
+            let commandItems = LauncherCommand.all.map { cmd -> (result: SearchResult, score: Double, name: String) in
+                let usage = usageByKey[cmd.commandKey]
+                let score = scorer.usageScore(for: usage, now: now)
+                return (
+                    .command(command: cmd, score: score, launchCount: usage?.launchCount ?? 0, matchedIndices: []),
+                    score,
+                    cmd.title
+                )
+            }
+
+            let appItems = apps.map { app -> (result: SearchResult, score: Double, name: String) in
+                let usage = usageByKey[app.appKey]
+                let score = scorer.usageScore(for: usage, now: now)
+                return (
+                    .application(app: app, score: score, launchCount: usage?.launchCount ?? 0, matchedIndices: []),
+                    score,
+                    app.name
+                )
+            }
+
+            return (commandItems + appItems)
                 .sorted { lhs, rhs in
-                    if lhs.1 != rhs.1 {
-                        return lhs.1 > rhs.1
+                    if lhs.score != rhs.score {
+                        return lhs.score > rhs.score
                     }
-                    return lhs.0.name.localizedCaseInsensitiveCompare(rhs.0.name) == .orderedAscending
+                    return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
                 }
-                .map { SearchResult.application(app: $0.0, score: $0.1, launchCount: $0.2, matchedIndices: []) }
+                .map(\.result)
         }
 
         var results: [SearchResult] = []
@@ -55,9 +70,32 @@ public final class SearchEngine: Sendable {
         let normalizedQuery = trimmed.lowercased()
         let affinities = (try? database.fetchQueryAffinities(matchingPrefix: normalizedQuery)) ?? []
 
-        var appMatches: [(app: AppEntry, score: Double, launchCount: Int, indices: [Int])] = []
+        var rankedMatches: [(result: SearchResult, score: Double, name: String)] = []
+
+        for cmd in LauncherCommand.all {
+            guard let bestMatch = bestFuzzyMatch(query: trimmed, primaryName: cmd.title, aliases: cmd.aliases) else {
+                continue
+            }
+            let usage = usageByKey[cmd.commandKey]
+            let finalScore = scorer.combinedSearchScore(
+                fuzzyScore: bestMatch.score,
+                usage: usage,
+                appKey: cmd.commandKey,
+                normalizedQuery: normalizedQuery,
+                affinities: affinities,
+                now: now
+            )
+            rankedMatches.append((
+                .command(command: cmd, score: finalScore, launchCount: usage?.launchCount ?? 0, matchedIndices: bestMatch.indices),
+                finalScore,
+                cmd.title
+            ))
+        }
+
         for app in apps {
-            guard let bestMatch = bestFuzzyMatch(query: trimmed, for: app) else { continue }
+            guard let bestMatch = bestFuzzyMatch(query: trimmed, primaryName: app.name, aliases: app.aliases) else {
+                continue
+            }
             let usage = usageByKey[app.appKey]
             let finalScore = scorer.combinedSearchScore(
                 fuzzyScore: bestMatch.score,
@@ -67,27 +105,21 @@ public final class SearchEngine: Sendable {
                 affinities: affinities,
                 now: now
             )
-            appMatches.append((app, finalScore, usage?.launchCount ?? 0, bestMatch.indices))
+            rankedMatches.append((
+                .application(app: app, score: finalScore, launchCount: usage?.launchCount ?? 0, matchedIndices: bestMatch.indices),
+                finalScore,
+                app.name
+            ))
         }
 
-        appMatches.sort { lhs, rhs in
+        rankedMatches.sort { lhs, rhs in
             if lhs.score != rhs.score {
                 return lhs.score > rhs.score
             }
-            return lhs.app.name.localizedCaseInsensitiveCompare(rhs.app.name) == .orderedAscending
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
 
-        for match in appMatches {
-            results.append(
-                .application(
-                    app: match.app,
-                    score: match.score,
-                    launchCount: match.launchCount,
-                    matchedIndices: match.indices
-                )
-            )
-        }
-
+        results.append(contentsOf: rankedMatches.map(\.result))
         return results
     }
 
@@ -131,18 +163,18 @@ public final class SearchEngine: Sendable {
         return matches.map { .clipboard(entry: $0.entry, matchedIndices: $0.indices) }
     }
 
-    /// Evaluates `query` against the app's primary name and any secondary bundle aliases.
-    private func bestFuzzyMatch(query: String, for app: AppEntry) -> (score: Double, indices: [Int])? {
+    /// Evaluates `query` against a primary title and any secondary search aliases.
+    private func bestFuzzyMatch(query: String, primaryName: String, aliases: [String]) -> (score: Double, indices: [Int])? {
         var best: (score: Double, indices: [Int])?
 
-        if let primary = FuzzyMatcher.match(query: query, in: app.name) {
+        if let primary = FuzzyMatcher.match(query: query, in: primaryName) {
             best = (primary.score, primary.matchedIndices)
         }
 
-        for alias in app.aliases {
+        for alias in aliases {
             if let aliasMatch = FuzzyMatcher.match(query: query, in: alias) {
                 // Slightly discount alias-only matches compared to primary filename matches,
-                // and keep matchedIndices empty since they don't index into `app.name`.
+                // and keep matchedIndices empty since they don't index into `primaryName`.
                 let discounted = aliasMatch.score - 8.0
                 if best == nil || discounted > best!.score {
                     best = (discounted, [])

@@ -430,6 +430,36 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    /// Seeds default shortcuts once on first run (tracked via `schema_meta`) so user edits
+    /// or removals persist across launches.
+    public func seedDefaultShortcutsIfNeeded(_ defaults: [(key: String, spec: HotkeySpec)]) throws {
+        let seedFlagKey = "seeded_default_command_shortcuts_v1"
+        let alreadySeeded: Bool = try queue.sync {
+            let sql = "SELECT value FROM schema_meta WHERE key = ? LIMIT 1;"
+            var found = false
+            try withStatementLocked(sql) { stmt in
+                bindText(stmt, index: 1, value: seedFlagKey)
+                if sqlite3_step(stmt) == SQLITE_ROW {
+                    found = true
+                }
+            }
+            return found
+        }
+        guard !alreadySeeded else { return }
+
+        for (key, spec) in defaults {
+            _ = try saveAppShortcut(appKey: key, spec: spec)
+        }
+
+        try queue.sync {
+            let sql = "INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, '1');"
+            try withStatementLocked(sql) { stmt in
+                bindText(stmt, index: 1, value: seedFlagKey)
+                try stepDoneLocked(stmt)
+            }
+        }
+    }
+
     // MARK: - Clipboard History
 
     /// Inserts a new clipboard entry or refreshes `created_at` when an identical `contentHash`

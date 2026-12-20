@@ -14,6 +14,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
 
     private var panel: LauncherPanel!
     private var previewPanel: ClipboardPreviewPanel!
+    private var statusHUDPanel: StatusHUDPanel!
     private var viewController: LauncherViewController!
     private var hotkeyMonitor: GlobalHotkeyMonitor!
     private var hyperKeyRemapper: HyperKeyRemapper!
@@ -23,6 +24,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var appShortcutsByKey: [String: AppShortcutRecord] = [:]
     private var wakeObserver: NSObjectProtocol?
     private var suppressAutoHide = false
+    private var isRunningOCR = false
 
     private static let hyperKeyPreferenceKey = "hyperKeyEnabled"
     private var isHyperKeyEnabled: Bool {
@@ -76,6 +78,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         setupPanel()
         setupMenuBar()
         setupHotkeyMonitor()
+        try? database.seedDefaultShortcutsIfNeeded(LauncherCommand.defaultShortcutSeeds)
         reloadAppShortcuts()
         clipboardMonitor.start()
 
@@ -114,21 +117,25 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private func setupPanel() {
         panel = LauncherPanel()
         previewPanel = ClipboardPreviewPanel()
+        statusHUDPanel = StatusHUDPanel()
 
         viewController = LauncherViewController(
             searchEngine: searchEngine,
             clipboardMediaDirectory: clipboardMediaDirectory,
-            shortcutForApp: { [weak self] app in
-                self?.appShortcutsByKey[app.appKey]?.spec
+            shortcutForKey: { [weak self] key in
+                self?.appShortcutsByKey[key]?.spec
             },
             onActivateResult: { [weak self] result, query in
                 self?.activateResult(result, query: query)
             },
-            onSaveAppShortcut: { [weak self] app, spec in
-                self?.saveShortcut(spec, for: app)
+            onSaveShortcut: { [weak self] key, spec in
+                self?.saveShortcut(spec, forKey: key)
             },
-            onRemoveAppShortcut: { [weak self] app in
-                self?.removeShortcut(for: app)
+            onRemoveShortcut: { [weak self] key in
+                self?.removeShortcut(forKey: key)
+            },
+            onRunCommand: { [weak self] command in
+                self?.executeCommand(command, query: "")
             },
             onRevealApp: { [weak self] app in
                 self?.hidePanel(restorePreviousApp: false)
@@ -195,6 +202,12 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onOpenClipboardHistory: { [weak self] in
                 self?.showPanel(mode: .clipboard)
             },
+            onRunOcrRegion: { [weak self] in
+                self?.runOCR(fullscreen: false)
+            },
+            onRunOcrFullscreen: { [weak self] in
+                self?.runOCR(fullscreen: true)
+            },
             onRefreshApps: { [weak self] in
                 _ = self?.appIndexer.refresh()
                 self?.viewController.reloadResults(resetSelection: false)
@@ -214,11 +227,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onTrigger: { [weak self] in
                 self?.togglePanel(mode: .launcher)
             },
-            onClipboardTrigger: { [weak self] in
-                self?.togglePanel(mode: .clipboard)
-            },
-            onAppShortcut: { [weak self] appKey in
-                self?.launchAppByKey(appKey)
+            onAppShortcut: { [weak self] key in
+                self?.triggerShortcutTarget(forKey: key)
             },
             onPermissionChanged: { [weak self] granted in
                 guard let self else { return }
@@ -338,6 +348,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
 
     private func activateResult(_ result: SearchResult, query: String) {
         switch result {
+        case .command(let cmd, _, _, _):
+            executeCommand(cmd, query: query)
+
         case .application(let app, _, _, _):
             launchApp(app, query: query)
 
@@ -428,9 +441,91 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         appIndexer.launch(app)
     }
 
-    private func launchAppByKey(_ appKey: String) {
-        guard let app = appIndexer.currentApps().first(where: { $0.appKey == appKey }) else { return }
+    private func triggerShortcutTarget(forKey key: String) {
+        if let command = LauncherCommand.byKey(key) {
+            executeCommand(command, query: "", viaGlobalShortcut: true)
+            return
+        }
+        guard let app = appIndexer.currentApps().first(where: { $0.appKey == key }) else { return }
         launchApp(app, query: "")
+    }
+
+    private func executeCommand(
+        _ command: LauncherCommand,
+        query: String,
+        viaGlobalShortcut: Bool = false
+    ) {
+        if !viaGlobalShortcut {
+            try? database.recordAppLaunch(
+                appKey: command.commandKey,
+                bundleID: nil,
+                appPath: command.commandKey,
+                query: query
+            )
+        }
+
+        switch command.kind {
+        case .clipboardHistory:
+            if viaGlobalShortcut {
+                togglePanel(mode: .clipboard)
+            } else {
+                showPanel(mode: .clipboard)
+            }
+        case .ocrRegion:
+            runOCR(fullscreen: false)
+        case .ocrFullscreen:
+            runOCR(fullscreen: true)
+        }
+    }
+
+    private func runOCR(fullscreen: Bool) {
+        guard !isRunningOCR else { return }
+        isRunningOCR = true
+
+        let wasLauncherVisible = panel.isVisible
+        if wasLauncherVisible {
+            hidePanel(restorePreviousApp: true)
+        }
+
+        let activeScreenRect = OcrService.activeScreenCGRect()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isRunningOCR = false }
+
+            // Allow the launcher panel to finish ordering out before capturing the screen.
+            if wasLauncherVisible {
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+
+            let outcome: OcrOutcome = if fullscreen {
+                await OcrService.captureFullscreenAndRecognize(screenFrameCG: activeScreenRect)
+            } else {
+                await OcrService.captureRegionAndRecognize()
+            }
+
+            switch outcome {
+            case .success(let text):
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
+                self.statusHUDPanel.show(
+                    message: "OCR succeeded · copied \(text.count) chars",
+                    style: .success
+                )
+            case .noTextDetected:
+                self.statusHUDPanel.show(message: "OCR failed: no text found", style: .failure)
+            case .cancelled:
+                self.statusHUDPanel.show(message: "OCR cancelled — nothing captured", style: .failure)
+            case .permissionDenied:
+                self.statusHUDPanel.show(
+                    message: "Enable Screen Recording permission in Settings",
+                    style: .failure,
+                    duration: 2.5
+                )
+            case .failure(let message):
+                self.statusHUDPanel.show(message: "OCR failed: \(message)", style: .failure)
+            }
+        }
     }
 
     private func copyToClipboard(_ value: String, feedback: String) {
@@ -444,26 +539,34 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         let records = (try? database.fetchAllAppShortcuts()) ?? [:]
         appShortcutsByKey = records
         hotkeyMonitor?.setAppShortcuts(records)
+        menuBarController?.updateCommandShortcuts(
+            clipboard: records[LauncherCommand.clipboardHistory.commandKey]?.spec,
+            ocrRegion: records[LauncherCommand.ocrRegion.commandKey]?.spec,
+            ocrFullscreen: records[LauncherCommand.ocrFullscreen.commandKey]?.spec
+        )
     }
 
-    private func saveShortcut(_ spec: HotkeySpec, for app: AppEntry) {
+    private func saveShortcut(_ spec: HotkeySpec, forKey key: String) {
         do {
-            let displacedKey = try database.saveAppShortcut(appKey: app.appKey, spec: spec)
+            let displacedKey = try database.saveAppShortcut(appKey: key, spec: spec)
             reloadAppShortcuts()
-            if let displacedKey,
-               let displacedApp = appIndexer.currentApps().first(where: { $0.appKey == displacedKey }) {
-                viewController.showTransientFeedback("Set \(spec.displayString) (moved from \(displacedApp.name))")
-            } else {
-                viewController.showTransientFeedback("Shortcut \(spec.displayString) saved")
+            if let displacedKey {
+                let displacedName = LauncherCommand.byKey(displacedKey)?.title
+                    ?? appIndexer.currentApps().first(where: { $0.appKey == displacedKey })?.name
+                if let displacedName {
+                    viewController.showTransientFeedback("Set \(spec.displayString) (moved from \(displacedName))")
+                    return
+                }
             }
+            viewController.showTransientFeedback("Shortcut \(spec.displayString) saved")
         } catch {
             viewController.showTransientFeedback("Failed to save shortcut")
         }
     }
 
-    private func removeShortcut(for app: AppEntry) {
+    private func removeShortcut(forKey key: String) {
         do {
-            try database.removeAppShortcut(forAppKey: app.appKey)
+            try database.removeAppShortcut(forAppKey: key)
             reloadAppShortcuts()
             viewController.showTransientFeedback("Shortcut removed")
         } catch {

@@ -135,9 +135,9 @@ struct SearchAndDatabaseTests {
             evaluator: ExpressionEvaluator(currencyService: CurrencyService(database: db))
         )
 
-        // Empty query returns all apps sorted by frecency (Slack -> Safari -> System Settings)
+        // Empty query returns built-in commands plus all apps sorted by frecency (Slack -> Safari -> System Settings)
         let emptyResults = engine.search(query: "", now: now)
-        #expect(emptyResults.count == 3)
+        #expect(emptyResults.count == 3 + LauncherCommand.all.count)
         if case .application(let first, _, let count, _) = emptyResults[0] {
             #expect(first.name == "Slack")
             #expect(count == 4)
@@ -277,10 +277,25 @@ struct HyperKeyProcessorTests {
 
 @Suite("Clipboard History")
 struct ClipboardHistoryTests {
-    @Test("Reserves Option+V for Clipboard History")
-    func reservesOptionV() {
-        #expect(HotkeySpec.clipboardHistory.validateForAppBinding() != nil)
-        #expect(HotkeySpec.clipboardHistory.displayString == "⌥V")
+    @Test("Default command shortcuts seed Option+V and Cmd+D once while staying editable")
+    func defaultCommandShortcutSeeding() throws {
+        #expect(HotkeySpec.defaultClipboardHistory.displayString == "⌥V")
+        #expect(HotkeySpec.defaultOcrRegion.displayString == "⌘D")
+        #expect(LauncherCommand.ocrFullscreen.defaultShortcut == nil)
+
+        let db = try DatabaseManager(inMemory: true)
+        try db.seedDefaultShortcutsIfNeeded(LauncherCommand.defaultShortcutSeeds)
+
+        let seeded = try db.fetchAllAppShortcuts()
+        #expect(seeded[LauncherCommand.clipboardHistory.commandKey]?.spec == HotkeySpec.defaultClipboardHistory)
+        #expect(seeded[LauncherCommand.ocrRegion.commandKey]?.spec == HotkeySpec.defaultOcrRegion)
+        #expect(seeded[LauncherCommand.ocrFullscreen.commandKey] == nil)
+
+        // Removing a seeded shortcut persists across subsequent seed calls.
+        try db.removeAppShortcut(forAppKey: LauncherCommand.ocrRegion.commandKey)
+        try db.seedDefaultShortcutsIfNeeded(LauncherCommand.defaultShortcutSeeds)
+        let afterRemoval = try db.fetchAllAppShortcuts()
+        #expect(afterRemoval[LauncherCommand.ocrRegion.commandKey] == nil)
     }
 
     @Test("Classifies file URLs into image, video, and file without duplicating data")
@@ -401,5 +416,47 @@ struct ClipboardHistoryTests {
         let innerHeight = squareWindow.height - ClipboardPreviewPanel.chromeHeight
         #expect(innerWidth == innerHeight)
         #expect(innerWidth > 700)
+    }
+}
+
+@Suite("OCR & Built-in Commands")
+struct OcrAndCommandTests {
+    @Test("Cleans English and Japanese OCR lines without corrupting spacing")
+    func cleanOcrLines() {
+        let english = OcrService.cleanOcrText(["Hello", "world", "from OCR"])
+        #expect(english == "Hello world from OCR")
+
+        let japanese = OcrService.cleanOcrText(["日本語の", "テストです"])
+        #expect(japanese == "日本語のテストです")
+
+        let mixed = OcrService.cleanOcrText(["", "  RaycastLike  ", "日本語"])
+        #expect(mixed == "RaycastLike日本語")
+    }
+
+    @Test("SearchEngine exposes Clipboard History and OCR commands alongside apps")
+    func commandsAppearInLauncherSearch() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let indexer = AppIndexer(directories: [tempDir])
+        _ = indexer.refresh()
+
+        let engine = SearchEngine(
+            appIndexer: indexer,
+            database: db,
+            evaluator: ExpressionEvaluator(currencyService: CurrencyService(database: db))
+        )
+
+        let emptyResults = engine.search(query: "")
+        let emptyIDs = emptyResults.map(\.id)
+        #expect(emptyIDs.contains("cmd:cmd.clipboard"))
+        #expect(emptyIDs.contains("cmd:cmd.ocr.region"))
+        #expect(emptyIDs.contains("cmd:cmd.ocr.fullscreen"))
+
+        let ocrResults = engine.search(query: "ocr")
+        #expect(ocrResults.contains { $0.id == "cmd:cmd.ocr.region" })
+        #expect(ocrResults.contains { $0.id == "cmd:cmd.ocr.fullscreen" })
     }
 }

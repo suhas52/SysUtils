@@ -36,6 +36,7 @@ public struct EvaluationResult: Sendable, Equatable {
 /// Unified search row rendered by the launcher results list.
 public enum SearchResult: Sendable, Equatable {
     case evaluation(EvaluationResult)
+    case command(command: LauncherCommand, score: Double, launchCount: Int, matchedIndices: [Int])
     case application(app: AppEntry, score: Double, launchCount: Int, matchedIndices: [Int])
     case clipboard(entry: ClipboardEntry, matchedIndices: [Int])
 
@@ -44,6 +45,8 @@ public enum SearchResult: Sendable, Equatable {
         switch self {
         case .evaluation(let eval):
             return "eval:\(eval.kind.rawValue):\(eval.formattedAnswer)"
+        case .command(let cmd, _, _, _):
+            return "cmd:\(cmd.commandKey)"
         case .application(let app, _, _, _):
             return "app:\(app.appKey)"
         case .clipboard(let entry, _):

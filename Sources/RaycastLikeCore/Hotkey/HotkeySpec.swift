@@ -62,8 +62,11 @@ public struct HotkeySpec: Sendable, Hashable {
     /// Reserved global shortcut for opening/toggling the launcher itself (`Cmd + Space`).
     public static let launcherToggle = HotkeySpec(keyCode: UInt16(kVK_Space), modifiers: .command)
 
-    /// Reserved global shortcut for opening/toggling Clipboard History (`Option + V`).
-    public static let clipboardHistory = HotkeySpec(keyCode: UInt16(kVK_ANSI_V), modifiers: .option)
+    /// Default shortcut seeded for Clipboard History (`Option + V`; editable via `Cmd + K`).
+    public static let defaultClipboardHistory = HotkeySpec(keyCode: UInt16(kVK_ANSI_V), modifiers: .option)
+
+    /// Default shortcut seeded for OCR Screen Region (`Cmd + D`; editable via `Cmd + K`).
+    public static let defaultOcrRegion = HotkeySpec(keyCode: UInt16(kVK_ANSI_D), modifiers: .command)
 
     /// Reserved shortcut inside the launcher for opening the Actions menu (`Cmd + K`).
     public static let openActionsMenu = HotkeySpec(keyCode: UInt16(kVK_ANSI_K), modifiers: .command)
@@ -94,9 +97,6 @@ public struct HotkeySpec: Sendable, Hashable {
         }
         if self == Self.launcherToggle {
             return "⌘Space is reserved for opening RaycastLike"
-        }
-        if self == Self.clipboardHistory {
-            return "⌥V is reserved for Clipboard History"
         }
         return nil
     }

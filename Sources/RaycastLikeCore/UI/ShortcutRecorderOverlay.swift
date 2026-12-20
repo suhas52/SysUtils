@@ -15,10 +15,10 @@ public final class ShortcutRecorderOverlay: NSView {
     private let clearButton = NSButton(title: "Remove Shortcut", target: nil, action: nil)
     private let cancelButton = NSButton(title: "Cancel (⎋)", target: nil, action: nil)
 
-    private var targetApp: AppEntry?
+    private var isActiveSession = false
     private nonisolated(unsafe) var localEventMonitor: Any?
-    private var onSave: ((AppEntry, HotkeySpec) -> Void)?
-    private var onClear: ((AppEntry) -> Void)?
+    private var onSave: ((HotkeySpec) -> Void)?
+    private var onClear: (() -> Void)?
     private var onCancel: (() -> Void)?
 
     public override init(frame frameRect: NSRect) {
@@ -37,25 +37,25 @@ public final class ShortcutRecorderOverlay: NSView {
         }
     }
 
-    /// Presents the shortcut recorder for `app` and begins capturing keyboard events.
+    /// Presents the shortcut recorder for any app or built-in command and begins capturing key events.
     public func present(
-        for app: AppEntry,
+        title: String,
         icon: NSImage,
         existingShortcut: HotkeySpec?,
-        onSave: @escaping (AppEntry, HotkeySpec) -> Void,
-        onClear: @escaping (AppEntry) -> Void,
+        onSave: @escaping (HotkeySpec) -> Void,
+        onClear: @escaping () -> Void,
         onCancel: @escaping () -> Void
     ) {
-        self.targetApp = app
+        self.isActiveSession = true
         self.onSave = onSave
         self.onClear = onClear
         self.onCancel = onCancel
 
         iconView.image = icon
-        titleLabel.stringValue = "Shortcut for \(app.name)"
+        titleLabel.stringValue = "Shortcut for \(title)"
         keyPillLabel.stringValue = existingShortcut?.displayString ?? "Press shortcut keys…"
         keyPillLabel.textColor = existingShortcut == nil ? .secondaryLabelColor : .labelColor
-        statusLabel.stringValue = "Include ⌘, ⌥, or ⌃ (e.g. ⌥T or ⌘⇧S). Press ⎋ to cancel."
+        statusLabel.stringValue = "Include ⌘, ⌥, or ⌃ (e.g. ⌥V or ⌘D). Press ⎋ to cancel."
         statusLabel.textColor = .secondaryLabelColor
         clearButton.isHidden = (existingShortcut == nil)
 
@@ -67,7 +67,7 @@ public final class ShortcutRecorderOverlay: NSView {
     public func dismiss() {
         removeMonitor()
         isHidden = true
-        targetApp = nil
+        isActiveSession = false
         onSave = nil
         onClear = nil
         onCancel = nil
@@ -195,7 +195,7 @@ public final class ShortcutRecorderOverlay: NSView {
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
-        guard let app = targetApp else { return false }
+        guard isActiveSession else { return false }
 
         if event.type == .flagsChanged {
             let mods = HotkeyModifiers(nsFlags: event.modifierFlags)
@@ -223,7 +223,7 @@ public final class ShortcutRecorderOverlay: NSView {
         if (event.keyCode == UInt16(kVK_Delete) || event.keyCode == UInt16(kVK_ForwardDelete)) && mods.isEmpty {
             let clear = onClear
             dismiss()
-            clear?(app)
+            clear?()
             return true
         }
 
@@ -236,15 +236,15 @@ public final class ShortcutRecorderOverlay: NSView {
 
         let save = onSave
         dismiss()
-        save?(app, candidate)
+        save?(candidate)
         return true
     }
 
     @objc private func handleClear() {
-        guard let app = targetApp else { return }
+        guard isActiveSession else { return }
         let clear = onClear
         dismiss()
-        clear?(app)
+        clear?()
     }
 
     @objc private func handleCancel() {

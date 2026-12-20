@@ -34,10 +34,11 @@ public struct LauncherAction {
 @MainActor
 public struct ActionContext {
     public let appIcon: (AppEntry) -> NSImage
-    public let currentShortcut: (AppEntry) -> HotkeySpec?
+    public let currentShortcut: (String) -> HotkeySpec?
     public let openApp: (AppEntry) -> Void
-    public let openShortcutRecorder: (AppEntry) -> Void
-    public let removeShortcut: (AppEntry) -> Void
+    public let runCommand: (LauncherCommand) -> Void
+    public let openShortcutRecorder: (String, String, NSImage) -> Void
+    public let removeShortcut: (String) -> Void
     public let copyText: (String, String) -> Void
     public let revealInFinder: (AppEntry) -> Void
     public let pasteClipboardEntry: (ClipboardEntry) -> Void
@@ -48,10 +49,11 @@ public struct ActionContext {
 
     public init(
         appIcon: @escaping (AppEntry) -> NSImage,
-        currentShortcut: @escaping (AppEntry) -> HotkeySpec?,
+        currentShortcut: @escaping (String) -> HotkeySpec?,
         openApp: @escaping (AppEntry) -> Void,
-        openShortcutRecorder: @escaping (AppEntry) -> Void,
-        removeShortcut: @escaping (AppEntry) -> Void,
+        runCommand: @escaping (LauncherCommand) -> Void,
+        openShortcutRecorder: @escaping (String, String, NSImage) -> Void,
+        removeShortcut: @escaping (String) -> Void,
         copyText: @escaping (String, String) -> Void,
         revealInFinder: @escaping (AppEntry) -> Void,
         pasteClipboardEntry: @escaping (ClipboardEntry) -> Void,
@@ -63,6 +65,7 @@ public struct ActionContext {
         self.appIcon = appIcon
         self.currentShortcut = currentShortcut
         self.openApp = openApp
+        self.runCommand = runCommand
         self.openShortcutRecorder = openShortcutRecorder
         self.removeShortcut = removeShortcut
         self.copyText = copyText
@@ -83,8 +86,29 @@ public enum LauncherActionBuilder {
         context: ActionContext
     ) -> (headerTitle: String, headerIcon: NSImage?, actions: [LauncherAction]) {
         switch result {
+        case .command(let cmd, _, _, _):
+            let icon = cmd.iconImage()
+            var items: [LauncherAction] = [
+                LauncherAction(
+                    id: "cmd.run",
+                    title: "Run \(cmd.title)",
+                    systemImage: "play.fill",
+                    shortcutHint: "↩",
+                    perform: { context.runCommand(cmd) }
+                )
+            ]
+            items.append(
+                contentsOf: shortcutActions(
+                    targetKey: cmd.commandKey,
+                    targetTitle: cmd.title,
+                    targetIcon: icon,
+                    context: context
+                )
+            )
+            return (cmd.title, icon, items)
+
         case .application(let app, _, _, _):
-            let existingShortcut = context.currentShortcut(app)
+            let icon = context.appIcon(app)
             var items: [LauncherAction] = [
                 LauncherAction(
                     id: "app.open",
@@ -92,29 +116,16 @@ public enum LauncherActionBuilder {
                     systemImage: "arrow.up.forward.app",
                     shortcutHint: "↩",
                     perform: { context.openApp(app) }
-                ),
-                LauncherAction(
-                    id: "app.shortcut.setup",
-                    title: existingShortcut == nil
-                        ? "Setup Global Shortcut…"
-                        : "Change Global Shortcut (\(existingShortcut!.displayString))…",
-                    systemImage: "keyboard",
-                    shortcutHint: existingShortcut?.displayString,
-                    perform: { context.openShortcutRecorder(app) }
                 )
             ]
-
-            if existingShortcut != nil {
-                items.append(
-                    LauncherAction(
-                        id: "app.shortcut.remove",
-                        title: "Remove Global Shortcut",
-                        systemImage: "keyboard.badge.ellipsis",
-                        isDestructive: true,
-                        perform: { context.removeShortcut(app) }
-                    )
+            items.append(
+                contentsOf: shortcutActions(
+                    targetKey: app.appKey,
+                    targetTitle: app.name,
+                    targetIcon: icon,
+                    context: context
                 )
-            }
+            )
 
             items.append(
                 LauncherAction(
@@ -214,5 +225,39 @@ public enum LauncherActionBuilder {
             let icon = NSImage(systemSymbolName: headerSymbol, accessibilityDescription: entry.kind.rawValue)
             return (entry.displayTitle, icon, items)
         }
+    }
+
+    /// Shared shortcut-configuration actions reused by both applications and built-in commands.
+    private static func shortcutActions(
+        targetKey: String,
+        targetTitle: String,
+        targetIcon: NSImage,
+        context: ActionContext
+    ) -> [LauncherAction] {
+        let existingShortcut = context.currentShortcut(targetKey)
+        var actions: [LauncherAction] = [
+            LauncherAction(
+                id: "shortcut.setup",
+                title: existingShortcut == nil
+                    ? "Setup Global Shortcut…"
+                    : "Change Global Shortcut (\(existingShortcut!.displayString))…",
+                systemImage: "keyboard",
+                shortcutHint: existingShortcut?.displayString,
+                perform: { context.openShortcutRecorder(targetKey, targetTitle, targetIcon) }
+            )
+        ]
+
+        if existingShortcut != nil {
+            actions.append(
+                LauncherAction(
+                    id: "shortcut.remove",
+                    title: "Remove Global Shortcut",
+                    systemImage: "keyboard.badge.ellipsis",
+                    isDestructive: true,
+                    perform: { context.removeShortcut(targetKey) }
+                )
+            )
+        }
+        return actions
     }
 }
