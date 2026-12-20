@@ -186,16 +186,16 @@ public final class NoiseCancellingController {
         if let err = lastErrorMessage {
             message = err
         } else if !driverInstalled {
-            message = "Install SottoAudio.driver once to create the virtual \"Sotto Microphone\"."
+            message = "Driver not installed"
         } else if !bridgeReady {
-            message = "Driver installed; waiting for Core Audio (restart Core Audio or wait a moment)."
+            message = "Waiting for Core Audio…"
         } else if isEngineRunning {
             let activeName = mics.first(where: { $0.uid == selected })?.name ?? "Default Mic"
-            message = "Active · Forwarding \"\(activeName)\" (choose Voice Isolation in Control Center)."
+            message = "Active · \(activeName)"
         } else if isEnabled {
-            message = "Armed (Idle) · Mic stays off until an app uses \"Sotto Microphone\"."
+            message = "Armed (Idle)"
         } else {
-            message = "Off · Enable and select \"Sotto Microphone\" in Zoom/Meet/Discord."
+            message = "Off"
         }
 
         return StatusSnapshot(

@@ -39,7 +39,7 @@ public struct SystemSettingsPane: Sendable, Equatable, Hashable {
     public static let sysUtilitiesSettings = SystemSettingsPane(
         paneKey: "syspref.sysutilities.settings",
         title: "SysUtilities Settings",
-        subtitle: "Permissions, Hyper Key, Window Switcher, MiddleClick & Shortcuts",
+        subtitle: "SysUtilities",
         symbolName: "gearshape.fill",
         urlString: "sysutilities://settings",
         aliases: ["settings", "preferences", "permissions", "hyper", "middleclick", "shortcuts"]

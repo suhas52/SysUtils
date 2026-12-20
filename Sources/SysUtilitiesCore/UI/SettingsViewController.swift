@@ -95,7 +95,7 @@ public final class SettingsViewController: NSViewController {
     private let mouseActionsSwitch = NSSwitch()
     private let reverseMouseScrollSwitch = NSSwitch()
     private let launchAtLoginSwitch = NSSwitch()
-    private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "Start SysUtilities automatically when logging in.")
+    private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "")
 
     private let sottoEnableSwitch = NSSwitch()
     private let sottoStatusSubtitle = NSTextField(wrappingLabelWithString: "")
@@ -385,14 +385,12 @@ public final class SettingsViewController: NSViewController {
         let permCard = makeCard([
             makePermissionRow(
                 title: "Accessibility",
-                subtitle: "Required for ⌘Space Launcher, ⌘Tab Window Switcher, Hyper Key, and global shortcuts.",
                 badge: accessibilityBadge,
                 button: accessibilityButton,
                 action: #selector(grantAccessibilityTapped)
             ),
             makePermissionRow(
                 title: "Screen Recording",
-                subtitle: "Required for Screen Region OCR, Whole Screen OCR, and OCR + Yomitan Lookup.",
                 badge: screenRecordingBadge,
                 button: screenRecordingButton,
                 action: #selector(grantScreenRecordingTapped)
@@ -416,36 +414,31 @@ public final class SettingsViewController: NSViewController {
         reverseMouseScrollSwitch.action = #selector(reverseMouseScrollToggled(_:))
         launchAtLoginSwitch.target = self
         launchAtLoginSwitch.action = #selector(launchAtLoginSwitchToggled(_:))
+        launchAtLoginSubtitle.isHidden = true
 
         let featuresCard = makeCard([
             makeSwitchRow(
                 title: "Hyper Key (Caps Lock → ⌃⌥⌘)",
-                subtitle: "Disables Caps Lock toggling and emits Control + Option + Command while held.",
                 toggle: hyperKeySwitch
             ),
             makeSwitchRow(
                 title: "Window Switcher (⌘Tab)",
-                subtitle: "Replaces system ⌘Tab with a Space-scoped per-window icon & title switcher.",
                 toggle: windowSwitcherSwitch
             ),
             makeSwitchRow(
                 title: "Instant Space Switcher (⌃⌥⌘ + J/K, 1–0)",
-                subtitle: "Switches Spaces instantly without animation (Hyper + J/K prev/next, 1–0 jump).",
                 toggle: instantSpaceSwitcherSwitch
             ),
             makeSwitchRow(
                 title: "Three-Finger Tap Middle Click",
-                subtitle: "Translates a quick 3-finger trackpad tap into a middle mouse button click.",
                 toggle: middleClickSwitch
             ),
             makeSwitchRow(
                 title: "Notch & Mouse Button Actions",
-                subtitle: "Notch left/right/middle click (prev/next Space, Mission Control) & ⌘+Middle/Back/Forward.",
                 toggle: mouseActionsSwitch
             ),
             makeSwitchRow(
                 title: "Reverse Mouse Scroll Wheel",
-                subtitle: "Inverts scroll wheel direction for mice while keeping trackpad scrolling natural.",
                 toggle: reverseMouseScrollSwitch
             ),
             makeSwitchRow(
@@ -472,13 +465,6 @@ public final class SettingsViewController: NSViewController {
         driverTitleRow.orientation = .horizontal
         driverTitleRow.spacing = 8
         driverTitleRow.alignment = .firstBaseline
-        let driverSub = NSTextField(wrappingLabelWithString: "Installs the virtual \"Sotto Microphone\" system-wide to /Library/Audio/Plug-Ins/HAL.")
-        driverSub.font = .systemFont(ofSize: 11.5)
-        driverSub.textColor = .secondaryLabelColor
-        let driverLeft = NSStackView(views: [driverTitleRow, driverSub])
-        driverLeft.orientation = .vertical
-        driverLeft.alignment = .leading
-        driverLeft.spacing = 3
         sottoDriverButton.bezelStyle = .rounded
         sottoDriverButton.controlSize = .small
         sottoDriverButton.target = self
@@ -493,10 +479,9 @@ public final class SettingsViewController: NSViewController {
             ),
             makeControlRow(
                 title: "Input Microphone",
-                subtitle: "Physical mic routed on-demand through macOS Mic Mode (Voice Isolation).",
                 control: sottoMicPopup
             ),
-            wrapRow(left: driverLeft, right: sottoDriverButton),
+            wrapRow(left: driverTitleRow, right: sottoDriverButton),
         ])
         addCardToStack(sottoCard)
 
@@ -578,7 +563,6 @@ public final class SettingsViewController: NSViewController {
 
     private func makePermissionRow(
         title: String,
-        subtitle: String,
         badge: NSTextField,
         button: NSButton,
         action: Selector
@@ -594,45 +578,36 @@ public final class SettingsViewController: NSViewController {
         titleRow.spacing = 8
         titleRow.alignment = .firstBaseline
 
-        let subLabel = NSTextField(wrappingLabelWithString: subtitle)
-        subLabel.font = .systemFont(ofSize: 11.5)
-        subLabel.textColor = .secondaryLabelColor
-
-        let textStack = NSStackView(views: [titleRow, subLabel])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 3
-
         button.bezelStyle = .rounded
         button.controlSize = .small
         button.target = self
         button.action = action
         button.setContentHuggingPriority(.required, for: .horizontal)
 
-        return wrapRow(left: textStack, right: button)
+        return wrapRow(left: titleRow, right: button)
     }
 
-    private func makeSwitchRow(title: String, subtitle: String, toggle: NSSwitch) -> NSView {
-        let subLabel = NSTextField(wrappingLabelWithString: subtitle)
-        return makeSwitchRow(title: title, subtitleLabel: subLabel, toggle: toggle)
-    }
-
-    private func makeSwitchRow(title: String, subtitleLabel: NSTextField, toggle: NSSwitch) -> NSView {
+    private func makeSwitchRow(title: String, subtitleLabel: NSTextField? = nil, toggle: NSSwitch) -> NSView {
         let titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
 
-        subtitleLabel.font = .systemFont(ofSize: 11.5)
-        subtitleLabel.textColor = .secondaryLabelColor
-
-        let textStack = NSStackView(views: [titleLabel, subtitleLabel])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 3
+        let leftView: NSView
+        if let subtitleLabel {
+            subtitleLabel.font = .systemFont(ofSize: 11.5)
+            subtitleLabel.textColor = .secondaryLabelColor
+            let textStack = NSStackView(views: [titleLabel, subtitleLabel])
+            textStack.orientation = .vertical
+            textStack.alignment = .leading
+            textStack.spacing = 3
+            leftView = textStack
+        } else {
+            leftView = titleLabel
+        }
 
         toggle.controlSize = .small
         toggle.setContentHuggingPriority(.required, for: .horizontal)
 
-        return wrapRow(left: textStack, right: toggle)
+        return wrapRow(left: leftView, right: toggle)
     }
 
     private func makeCommandShortcutRow(command: LauncherCommand, tag: Int) -> NSView {
@@ -686,21 +661,12 @@ public final class SettingsViewController: NSViewController {
         return wrapRow(left: textStack, right: button)
     }
 
-    private func makeControlRow(title: String, subtitle: String, control: NSView) -> NSView {
-        let subLabel = NSTextField(wrappingLabelWithString: subtitle)
-        subLabel.font = .systemFont(ofSize: 11.5)
-        subLabel.textColor = .secondaryLabelColor
-
+    private func makeControlRow(title: String, control: NSView) -> NSView {
         let titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
 
-        let textStack = NSStackView(views: [titleLabel, subLabel])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 2
-
         control.setContentHuggingPriority(.required, for: .horizontal)
-        return wrapRow(left: textStack, right: control)
+        return wrapRow(left: titleLabel, right: control)
     }
 
     private func wrapRow(left: NSView, right: NSView) -> NSView {
@@ -806,11 +772,12 @@ public final class SettingsViewController: NSViewController {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-            launchAtLoginSubtitle.stringValue = "Start SysUtilities automatically when logging in."
-            launchAtLoginSubtitle.textColor = .secondaryLabelColor
+            launchAtLoginSubtitle.stringValue = ""
+            launchAtLoginSubtitle.isHidden = true
         } catch {
             launchAtLoginSwitch.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
-            launchAtLoginSubtitle.stringValue = "Launch at Login requires running the packaged SysUtilities.app bundle (\(error.localizedDescription))."
+            launchAtLoginSubtitle.stringValue = "Requires packaged SysUtilities.app bundle (\(error.localizedDescription))."
+            launchAtLoginSubtitle.isHidden = false
             launchAtLoginSubtitle.textColor = .systemOrange
         }
     }

@@ -61,7 +61,6 @@ public final class YomitanViewController: NSViewController,
     private let dictionariesContainer = NSView()
     private let dictHeaderLabel = NSTextField(labelWithString: "Installed Dictionaries")
     private let importZipButton = NSButton(title: "Import .zip Dictionary…", target: nil, action: nil)
-    private let importRaycastButton = NSButton(title: "Import Raycast Yomitan DB", target: nil, action: nil)
     private let importProgressBar = NSProgressIndicator()
     private let importStatusLabel = NSTextField(labelWithString: "")
     private let dictsScrollView = NSScrollView()
@@ -422,14 +421,7 @@ public final class YomitanViewController: NSViewController,
         importZipButton.target = self
         importZipButton.action = #selector(importZipTapped)
 
-        importRaycastButton.translatesAutoresizingMaskIntoConstraints = false
-        importRaycastButton.bezelStyle = .rounded
-        importRaycastButton.target = self
-        importRaycastButton.action = #selector(importRaycastTapped)
-        importRaycastButton.isHidden = (YomitanDatabase.raycastLegacyDatabaseURL() == nil)
-
         topBar.addSubview(dictHeaderLabel)
-        topBar.addSubview(importRaycastButton)
         topBar.addSubview(importZipButton)
 
         importProgressBar.translatesAutoresizingMaskIntoConstraints = false
@@ -441,7 +433,7 @@ public final class YomitanViewController: NSViewController,
         importStatusLabel.translatesAutoresizingMaskIntoConstraints = false
         importStatusLabel.font = .systemFont(ofSize: 11.5)
         importStatusLabel.textColor = .secondaryLabelColor
-        importStatusLabel.stringValue = "Import Yomitan v1/v3 .zip archives or clone your existing Raycast Yomitan database."
+        importStatusLabel.stringValue = ""
 
         let dictColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("DictColumn"))
         dictColumn.resizingMask = .autoresizingMask
@@ -476,9 +468,6 @@ public final class YomitanViewController: NSViewController,
 
             importZipButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             importZipButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-
-            importRaycastButton.trailingAnchor.constraint(equalTo: importZipButton.leadingAnchor, constant: -8),
-            importRaycastButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
 
             importStatusLabel.leadingAnchor.constraint(equalTo: dictionariesContainer.leadingAnchor, constant: 16),
             importStatusLabel.trailingAnchor.constraint(equalTo: dictionariesContainer.trailingAnchor, constant: -16),
@@ -762,7 +751,7 @@ public final class YomitanViewController: NSViewController,
 
         let bodyText = hasEnabled
             ? "Type Japanese text, kana, romaji (e.g. taberu, 食べた), or run OCR + Yomitan on screen regions."
-            : "Import a Yomitan .zip dictionary (JMdict, Kanjidic, Kanjium, JPDB Freq) or clone your existing Raycast Yomitan database."
+            : "Import a Yomitan .zip dictionary (JMdict, Kanjidic, Kanjium, JPDB Freq)."
         let body = makeWrappingLabel(bodyText, font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
         detailStack.addArrangedSubview(body)
 
@@ -1178,7 +1167,6 @@ public final class YomitanViewController: NSViewController,
     private func reloadDictionaries() {
         dictionaries = (try? database.getDictionaries()) ?? []
         dictHeaderLabel.stringValue = "Installed Dictionaries (\(dictionaries.count))"
-        importRaycastButton.isHidden = (YomitanDatabase.raycastLegacyDatabaseURL() == nil)
         dictsTableView.reloadData()
         if activeTab == .lookup {
             let enabledCount = dictionaries.filter(\.enabled).count
@@ -1210,7 +1198,6 @@ public final class YomitanViewController: NSViewController,
     private func runZipImport(urls: [URL]) {
         isImporting = true
         importZipButton.isEnabled = false
-        importRaycastButton.isEnabled = false
         importProgressBar.isHidden = false
         importProgressBar.doubleValue = 0
 
@@ -1227,7 +1214,6 @@ public final class YomitanViewController: NSViewController,
             guard let self else { return }
             self.isImporting = false
             self.importZipButton.isEnabled = true
-            self.importRaycastButton.isEnabled = true
             self.importProgressBar.isHidden = true
             self.reloadDictionaries()
             if let lastError {
@@ -1262,47 +1248,6 @@ public final class YomitanViewController: NSViewController,
 
             engine.invalidateCaches()
             await applyCompletion(importedCount, lastError)
-        }
-    }
-
-    @objc private func importRaycastTapped() {
-        guard !isImporting, let legacyURL = YomitanDatabase.raycastLegacyDatabaseURL() else { return }
-
-        isImporting = true
-        importZipButton.isEnabled = false
-        importRaycastButton.isEnabled = false
-        importProgressBar.isHidden = false
-        importProgressBar.isIndeterminate = true
-        importProgressBar.startAnimation(nil)
-        importStatusLabel.stringValue = "Cloning Raycast Yomitan SQLite database…"
-
-        let db = self.database
-        let engine = self.lookupEngine
-
-        Task.detached(priority: .userInitiated) { [weak self] in
-            var cloneError: String?
-            do {
-                try db.cloneDatabase(from: legacyURL)
-                engine.invalidateCaches()
-            } catch {
-                cloneError = error.localizedDescription
-            }
-
-            await MainActor.run {
-                guard let self else { return }
-                self.isImporting = false
-                self.importZipButton.isEnabled = true
-                self.importRaycastButton.isEnabled = true
-                self.importProgressBar.stopAnimation(nil)
-                self.importProgressBar.isIndeterminate = false
-                self.importProgressBar.isHidden = true
-                self.reloadDictionaries()
-                if let cloneError {
-                    self.importStatusLabel.stringValue = "Clone failed: \(cloneError)"
-                } else {
-                    self.importStatusLabel.stringValue = "Cloned \(self.dictionaries.count) dictionaries from Raycast Yomitan."
-                }
-            }
         }
     }
 

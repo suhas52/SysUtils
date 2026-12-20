@@ -28,7 +28,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         kind: .clipboardHistory,
         title: "Clipboard History",
         shortLabel: "Clipboard",
-        subtitle: "Browse text, images, videos & copied file paths",
+        subtitle: "",
         symbolName: "doc.on.clipboard",
         aliases: ["clipboard", "paste", "history", "copy"],
         defaultShortcut: HotkeySpec(keyCode: UInt16(kVK_ANSI_V), modifiers: .option)
@@ -38,7 +38,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         kind: .ocrRegion,
         title: "OCR Screen Region",
         shortLabel: "OCR Region",
-        subtitle: "Select screen area to copy English & Japanese text",
+        subtitle: "",
         symbolName: "text.viewfinder",
         aliases: ["ocr", "screenocr", "capture", "scan", "japanese", "crop", "text"],
         defaultShortcut: HotkeySpec.defaultOcrRegion
@@ -48,7 +48,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         kind: .ocrFullscreen,
         title: "OCR Whole Screen",
         shortLabel: "OCR Screen",
-        subtitle: "Capture active screen to copy English & Japanese text",
+        subtitle: "",
         symbolName: "rectangle.dashed.badge.record",
         aliases: ["ocr", "fullscreen", "whole screen", "screenocr", "japanese", "text"],
         defaultShortcut: nil
@@ -58,7 +58,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         kind: .yomitanLookup,
         title: "Yomitan Dictionary Lookup",
         shortLabel: "Yomitan",
-        subtitle: "Search Japanese & bilingual Yomitan dictionaries with deinflection",
+        subtitle: "",
         symbolName: "character.book.closed.ja",
         aliases: ["yomitan", "yomichan", "japanese", "dictionary", "kanji", "lookup", "jisho"],
         defaultShortcut: nil
@@ -68,7 +68,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         kind: .yomitanOcrLookup,
         title: "OCR + Yomitan Lookup",
         shortLabel: "OCR Yomitan",
-        subtitle: "Select screen text via OCR and look up words in Yomitan",
+        subtitle: "",
         symbolName: "doc.text.magnifyingglass",
         aliases: ["ocr", "yomitan", "yomichan", "scan", "japanese", "lookup", "translate"],
         defaultShortcut: HotkeySpec.defaultOcrYomitan
@@ -78,7 +78,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         kind: .yomitanDictionaries,
         title: "Manage Yomitan Dictionaries",
         shortLabel: "Dictionaries",
-        subtitle: "Import .zip Yomitan dictionaries, reorder priority, or toggle active decks",
+        subtitle: "",
         symbolName: "books.vertical",
         aliases: ["yomitan", "yomichan", "import", "dictionary", "zip", "manage"],
         defaultShortcut: nil

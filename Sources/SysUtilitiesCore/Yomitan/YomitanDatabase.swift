@@ -3,9 +3,8 @@ import SQLite3
 
 private let yomitanSqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// Pure Swift SQLite store for imported Yomitan dictionaries, compatible with the
-/// `yomitan-raycast` SQLite schema (`dictionaries`, `terms`, `term_meta`, `kanji`,
-/// `kanji_meta`, `tag_meta`, `media`).
+/// Pure Swift SQLite store for imported Yomitan dictionaries (`dictionaries`, `terms`,
+/// `term_meta`, `kanji`, `kanji_meta`, `tag_meta`, `media`).
 public final class YomitanDatabase: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.suhas.SysUtilities.yomitanDB", qos: .userInitiated)
     private var db: OpaquePointer?
@@ -38,21 +37,6 @@ public final class YomitanDatabase: @unchecked Sendable {
         return dir
     }
 
-    /// Location of an existing `yomitan-raycast` database if previously imported in Raycast.
-    public static func raycastLegacyDatabaseURL() -> URL? {
-        guard let appSupport = try? FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: false
-        ) else {
-            return nil
-        }
-        let candidate = appSupport
-            .appendingPathComponent("com.raycast.macos/extensions/yomitan-raycast/yomitan.sqlite")
-        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
-    }
-
     public init(url: URL? = nil, mediaRootURL: URL? = nil, inMemory: Bool = false) throws {
         self.mediaRootURL = try mediaRootURL ?? Self.defaultMediaRootURL()
         let path: String
@@ -76,28 +60,6 @@ public final class YomitanDatabase: @unchecked Sendable {
         if let handle = db {
             sqlite3_close(handle)
             db = nil
-        }
-    }
-
-    /// Replaces the local `yomitan.sqlite` with a fast APFS clone of `sourceURL` (e.g. from Raycast).
-    public func cloneDatabase(from sourceURL: URL) throws {
-        guard let targetURL = databaseURL else {
-            throw DatabaseError.openFailed("Cannot clone into an in-memory database")
-        }
-        try queue.sync {
-            if let handle = db {
-                sqlite3_close(handle)
-                db = nil
-            }
-            let fm = FileManager.default
-            for suffix in ["", "-wal", "-shm"] {
-                let targetFile = URL(fileURLWithPath: targetURL.path + suffix)
-                if fm.fileExists(atPath: targetFile.path) {
-                    try fm.removeItem(at: targetFile)
-                }
-            }
-            try fm.copyItem(at: sourceURL, to: targetURL)
-            try openHandleLocked(path: targetURL.path)
         }
     }
 

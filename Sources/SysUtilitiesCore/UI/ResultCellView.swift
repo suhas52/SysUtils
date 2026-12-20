@@ -193,7 +193,7 @@ final class ResultCellView: NSTableCellView {
                 matchedIndices: matchedIndices
             )
             subtitleLabel.stringValue = cmd.subtitle
-            subtitleLabel.isHidden = false
+            subtitleLabel.isHidden = cmd.subtitle.isEmpty
 
             if let shortcut {
                 shortcutPillLabel.stringValue = shortcut.displayString
