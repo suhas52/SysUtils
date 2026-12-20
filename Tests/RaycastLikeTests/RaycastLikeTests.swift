@@ -783,4 +783,12 @@ struct MiddleClickTests {
         #expect(sm.processFrame(fingerPositions: p3, timestamp: 4.35) == false)
         #expect(sm.processFrame(fingerPositions: [], timestamp: 4.40) == false)
     }
+
+    @Test("MiddleClickController attaches and detaches trackpad callbacks without trapping")
+    @MainActor
+    func controllerStartAndStopLifecycle() {
+        let controller = MiddleClickController()
+        controller.start()
+        controller.stop()
+    }
 }

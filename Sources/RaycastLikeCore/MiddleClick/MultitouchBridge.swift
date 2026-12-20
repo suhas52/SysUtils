@@ -51,7 +51,6 @@ final class MultitouchBridge: @unchecked Sendable {
     private typealias UnregisterCallbackFn = @convention(c) (MTDeviceRef, FrameCallback) -> Bool
     private typealias DeviceStartFn = @convention(c) (MTDeviceRef, Int32) -> Void
     private typealias DeviceStopFn = @convention(c) (MTDeviceRef) -> Void
-    private typealias DeviceReleaseFn = @convention(c) (MTDeviceRef) -> Void
 
     static let shared = MultitouchBridge()
 
@@ -60,10 +59,9 @@ final class MultitouchBridge: @unchecked Sendable {
     private let unregisterFn: UnregisterCallbackFn?
     private let startFn: DeviceStartFn?
     private let stopFn: DeviceStopFn?
-    private let releaseFn: DeviceReleaseFn?
 
     var isAvailable: Bool {
-        createListFn != nil && registerFn != nil && unregisterFn != nil && startFn != nil && stopFn != nil && releaseFn != nil
+        createListFn != nil && registerFn != nil && unregisterFn != nil && startFn != nil && stopFn != nil
     }
 
     private init() {
@@ -74,7 +72,6 @@ final class MultitouchBridge: @unchecked Sendable {
             unregisterFn = nil
             startFn = nil
             stopFn = nil
-            releaseFn = nil
             return
         }
 
@@ -83,13 +80,14 @@ final class MultitouchBridge: @unchecked Sendable {
         unregisterFn = dlsym(handle, "MTUnregisterContactFrameCallback").map { unsafeBitCast($0, to: UnregisterCallbackFn.self) }
         startFn = dlsym(handle, "MTDeviceStart").map { unsafeBitCast($0, to: DeviceStartFn.self) }
         stopFn = dlsym(handle, "MTDeviceStop").map { unsafeBitCast($0, to: DeviceStopFn.self) }
-        releaseFn = dlsym(handle, "MTDeviceRelease").map { unsafeBitCast($0, to: DeviceReleaseFn.self) }
     }
 
-    func activeDevices() -> [MTDeviceRef] {
+    /// Returns the retained `CFMutableArray` from `MTDeviceCreateList()` along with raw device pointers.
+    /// Keep `deviceArray` retained for as long as the device pointers are in use.
+    func createDeviceList() -> (array: CFMutableArray, devices: [MTDeviceRef])? {
         guard let createListFn,
               let cfArray = createListFn()?.takeRetainedValue() else {
-            return []
+            return nil
         }
         let count = CFArrayGetCount(cfArray)
         var devices: [MTDeviceRef] = []
@@ -99,15 +97,10 @@ final class MultitouchBridge: @unchecked Sendable {
                 devices.append(UnsafeMutableRawPointer(mutating: ptr))
             }
         }
-        return devices
-    }
-
-    func retain(_ device: MTDeviceRef) {
-        _ = Unmanaged<AnyObject>.fromOpaque(device).retain()
+        return (cfArray, devices)
     }
 
     func start(device: MTDeviceRef, callback: FrameCallback) {
-        retain(device)
         _ = registerFn?(device, callback)
         startFn?(device, 0)
     }
@@ -115,6 +108,5 @@ final class MultitouchBridge: @unchecked Sendable {
     func stop(device: MTDeviceRef, callback: FrameCallback) {
         _ = unregisterFn?(device, callback)
         stopFn?(device)
-        releaseFn?(device)
     }
 }

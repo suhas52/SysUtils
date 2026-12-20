@@ -15,6 +15,7 @@ public final class MiddleClickController: @unchecked Sendable {
     private let stateLock = NSLock()
     private var stateMachine = MiddleClickTapStateMachine()
     private var isStarted = false
+    private var attachedDeviceArray: CFMutableArray?
     private var attachedDevices: [MultitouchBridge.MTDeviceRef] = []
 
     private var ioNotifyPort: IONotificationPortRef?
@@ -162,9 +163,10 @@ public final class MiddleClickController: @unchecked Sendable {
         let bridge = MultitouchBridge.shared
         guard bridge.isAvailable else { return }
         detachDevices()
-        let devices = bridge.activeDevices()
-        attachedDevices = devices
-        for device in devices {
+        guard let list = bridge.createDeviceList() else { return }
+        attachedDeviceArray = list.array
+        attachedDevices = list.devices
+        for device in list.devices {
             bridge.start(device: device, callback: Self.frameCallback)
         }
     }
@@ -175,6 +177,7 @@ public final class MiddleClickController: @unchecked Sendable {
             bridge.stop(device: device, callback: Self.frameCallback)
         }
         attachedDevices.removeAll()
+        attachedDeviceArray = nil
     }
 
     @MainActor
