@@ -101,7 +101,7 @@ public enum OcrService {
 
     private static func captureAndRecognize(arguments: [String]) async -> OcrOutcome {
         let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("raycastlike-ocr-\(UUID().uuidString).png")
+            .appendingPathComponent("sysutilities-ocr-\(UUID().uuidString).png")
         defer {
             try? FileManager.default.removeItem(at: tempURL)
         }

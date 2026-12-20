@@ -1,6 +1,6 @@
 import AppKit
 
-/// Keyboard-navigable, filterable Raycast-style Actions popover shown on `Cmd + K`.
+/// Keyboard-navigable, filterable Actions popover shown on `Cmd + K`.
 @MainActor
 public final class ActionsMenuOverlay: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     private let container = NSVisualEffectView()

@@ -64,7 +64,7 @@ public struct ClipboardEntry: Sendable, Equatable {
             create: true
         )
         let dir = appSupport
-            .appendingPathComponent("RaycastLike", isDirectory: true)
+            .appendingPathComponent("SysUtilities", isDirectory: true)
             .appendingPathComponent("clipboard-media", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir

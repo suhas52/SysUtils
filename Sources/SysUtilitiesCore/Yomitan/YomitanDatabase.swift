@@ -7,7 +7,7 @@ private let yomitanSqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_ty
 /// `yomitan-raycast` SQLite schema (`dictionaries`, `terms`, `term_meta`, `kanji`,
 /// `kanji_meta`, `tag_meta`, `media`).
 public final class YomitanDatabase: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.suhas.RaycastLike.yomitanDB", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.suhas.SysUtilities.yomitanDB", qos: .userInitiated)
     private var db: OpaquePointer?
     public let databaseURL: URL?
     public let mediaRootURL: URL
@@ -19,7 +19,7 @@ public final class YomitanDatabase: @unchecked Sendable {
             appropriateFor: nil,
             create: true
         )
-        let dir = appSupport.appendingPathComponent("RaycastLike", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("SysUtilities", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("yomitan.sqlite")
     }
@@ -32,7 +32,7 @@ public final class YomitanDatabase: @unchecked Sendable {
             create: true
         )
         let dir = appSupport
-            .appendingPathComponent("RaycastLike", isDirectory: true)
+            .appendingPathComponent("SysUtilities", isDirectory: true)
             .appendingPathComponent("yomitan-media", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir

@@ -10,8 +10,8 @@ if [[ -z "$CMAKE_BIN" ]]; then
   exit 1
 fi
 
-echo "Building SottoAudio.driver (authorized for com.suhas.RaycastLike)..."
-"$CMAKE_BIN" -S "$DRIVER_DIR" -B "$DRIVER_DIR/build" -DCMAKE_BUILD_TYPE=Release -DSOTTO_BUNDLE_ID="com.suhas.RaycastLike"
+echo "Building SottoAudio.driver (authorized for com.suhas.SysUtilities)..."
+"$CMAKE_BIN" -S "$DRIVER_DIR" -B "$DRIVER_DIR/build" -DCMAKE_BUILD_TYPE=Release -DSOTTO_BUNDLE_ID="com.suhas.SysUtilities"
 "$CMAKE_BIN" --build "$DRIVER_DIR/build"
 
 DRIVER_BUNDLE="$DRIVER_DIR/build/SottoAudio.driver"

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="RaycastLike"
+APP_NAME="SysUtilities"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -35,7 +35,7 @@ cp -R "$DRIVER_BUNDLE" "$RESOURCES_DIR/SottoAudio.driver"
 codesign --force --deep --sign - "$RESOURCES_DIR/SottoAudio.driver"
 
 # Ad-hoc sign with a stable identifier so macOS TCC (Accessibility, Mic, etc.) tracks the bundle reliably.
-codesign --force --deep --sign - --identifier "com.suhas.RaycastLike" "$APP_BUNDLE"
+codesign --force --deep --sign - --identifier "com.suhas.SysUtilities" "$APP_BUNDLE"
 
 echo "Built $APP_BUNDLE"
 echo "Run with: open \"$APP_BUNDLE\""

@@ -20,7 +20,7 @@ public final class MenuBarController: NSObject {
 
     private func setupMenu() {
         if let button = statusItem.button {
-            button.image = NSImage(systemSymbolName: "command.square", accessibilityDescription: "RaycastLike")
+            button.image = NSImage(systemSymbolName: "command.square", accessibilityDescription: "SysUtilities")
             button.image?.isTemplate = true
         }
 
@@ -36,7 +36,7 @@ public final class MenuBarController: NSObject {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "Quit RaycastLike", action: #selector(handleQuit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit SysUtilities", action: #selector(handleQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 

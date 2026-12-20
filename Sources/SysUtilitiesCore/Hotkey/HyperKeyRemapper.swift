@@ -15,7 +15,7 @@ public final class HyperKeyRemapper {
     /// HID usage page + usage ID for F18 (`0x70000006D`), matching `kVK_F18`.
     private static let f18Usage: UInt64 = 0x7_0000_006D
 
-    private let workQueue = DispatchQueue(label: "com.suhas.RaycastLike.hyperRemapper", qos: .utility)
+    private let workQueue = DispatchQueue(label: "com.suhas.SysUtilities.hyperRemapper", qos: .utility)
     private var isActive = false
     private var hidManager: IOHIDManager?
     private var wakeObserver: NSObjectProtocol?

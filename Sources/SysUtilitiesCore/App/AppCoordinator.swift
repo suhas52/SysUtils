@@ -117,11 +117,12 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        migrateLegacyStorageIfNeeded()
 
         do {
             database = try DatabaseManager()
         } catch {
-            NSLog("RaycastLike failed to open SQLite database, falling back to in-memory DB: \(error)")
+            NSLog("SysUtilities failed to open SQLite database, falling back to in-memory DB: \(error)")
             database = try! DatabaseManager(inMemory: true)
         }
 
@@ -139,7 +140,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         )
 
         clipboardMediaDirectory = (try? ClipboardEntry.defaultMediaDirectory())
-            ?? FileManager.default.temporaryDirectory.appendingPathComponent("RaycastLikeClipboardMedia", isDirectory: true)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("SysUtilitiesClipboardMedia", isDirectory: true)
         clipboardMonitor = ClipboardMonitor(
             database: database,
             mediaDirectory: clipboardMediaDirectory
@@ -171,7 +172,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         do {
             yomitanDatabase = try YomitanDatabase()
         } catch {
-            NSLog("RaycastLike failed to open Yomitan SQLite database, falling back to in-memory DB: \(error)")
+            NSLog("SysUtilities failed to open Yomitan SQLite database, falling back to in-memory DB: \(error)")
             yomitanDatabase = try! YomitanDatabase(inMemory: true)
         }
         yomitanLookupEngine = YomitanLookupEngine(database: yomitanDatabase)
@@ -633,7 +634,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         let visibleFrame = screen.visibleFrame
         let panelSize = LauncherPanel.defaultSize
         let x = visibleFrame.midX - (panelSize.width / 2.0)
-        // Position slightly above vertical center (Spotlight/Raycast style).
+        // Position slightly above vertical center.
         let y = visibleFrame.midY - (panelSize.height / 2.0) + (visibleFrame.height * 0.12)
         panel.setFrameOrigin(NSPoint(x: round(x), y: round(y)))
     }
@@ -765,7 +766,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             )
         }
 
-        if pane.paneKey == SystemSettingsPane.raycastLikeSettings.paneKey {
+        if pane.paneKey == SystemSettingsPane.sysUtilitiesSettings.paneKey {
             showSettingsPanel()
             return
         }
@@ -995,5 +996,45 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             NSWorkspace.shared.open(url)
         }
         settingsViewController?.refreshState()
+    }
+
+    /// Preserves existing SQLite databases, media, and user preferences when upgrading
+    /// from the legacy `RaycastLike` (`com.suhas.RaycastLike`) bundle identifier.
+    private func migrateLegacyStorageIfNeeded() {
+        let fm = FileManager.default
+        if let appSupport = try? fm.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: false
+        ) {
+            let legacyDir = appSupport.appendingPathComponent("RaycastLike", isDirectory: true)
+            let currentDir = appSupport.appendingPathComponent("SysUtilities", isDirectory: true)
+            if fm.fileExists(atPath: legacyDir.path) && !fm.fileExists(atPath: currentDir.path) {
+                try? fm.moveItem(at: legacyDir, to: currentDir)
+            }
+        }
+
+        let migrationKey = "migratedFromRaycastLikePrefs"
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: migrationKey),
+           let legacyDefaults = UserDefaults(suiteName: "com.suhas.RaycastLike") {
+            let keysToCopy = [
+                "hyperKeyEnabled",
+                "windowSwitcherEnabled",
+                "middleClickEnabled",
+                "instantSpaceSwitcherEnabled",
+                "mouseActionsEnabled",
+                "reverseMouseScrollEnabled",
+                "sottoEnabled",
+                "sottoMicUID",
+            ]
+            for key in keysToCopy where defaults.object(forKey: key) == nil {
+                if let val = legacyDefaults.object(forKey: key) {
+                    defaults.set(val, forKey: key)
+                }
+            }
+            defaults.set(true, forKey: migrationKey)
+        }
     }
 }

@@ -108,7 +108,7 @@ public struct HotkeySpec: Sendable, Hashable {
             return "Press a non-modifier key with your modifiers"
         }
         if self == Self.launcherToggle {
-            return "⌘Space is reserved for opening RaycastLike"
+            return "⌘Space is reserved for opening SysUtilities"
         }
         if self == Self.windowSwitcher || self == Self.windowSwitcherBackward {
             return "⌘Tab is reserved for the window switcher"

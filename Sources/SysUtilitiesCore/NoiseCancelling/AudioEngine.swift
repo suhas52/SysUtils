@@ -3,7 +3,7 @@ import AVFoundation
 import CoreAudio
 import Foundation
 import os
-import RaycastLikeAudioRT
+import SysUtilitiesAudioRT
 
 /// Captures the chosen physical microphone through `AVAudioEngine` (so macOS attaches
 /// Control Center's Mic Mode — including Apple **Voice Isolation**) via a lock-free

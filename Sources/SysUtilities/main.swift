@@ -1,5 +1,5 @@
 import AppKit
-import RaycastLikeCore
+import SysUtilitiesCore
 
 @MainActor
 private func runApplication() {

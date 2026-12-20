@@ -2,27 +2,27 @@
 import PackageDescription
 
 let package = Package(
-    name: "RaycastLike",
+    name: "sys-utilities",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "RaycastLike", targets: ["RaycastLike"]),
-        .library(name: "RaycastLikeCore", targets: ["RaycastLikeCore"])
+        .executable(name: "SysUtilities", targets: ["SysUtilities"]),
+        .library(name: "SysUtilitiesCore", targets: ["SysUtilitiesCore"])
     ],
     targets: [
         .target(
-            name: "RaycastLikeAudioRT",
-            path: "Sources/RaycastLikeAudioRT",
+            name: "SysUtilitiesAudioRT",
+            path: "Sources/SysUtilitiesAudioRT",
             linkerSettings: [
                 .linkedFramework("AudioToolbox"),
                 .linkedFramework("CoreAudio")
             ]
         ),
         .target(
-            name: "RaycastLikeCore",
-            dependencies: ["RaycastLikeAudioRT"],
-            path: "Sources/RaycastLikeCore",
+            name: "SysUtilitiesCore",
+            dependencies: ["SysUtilitiesAudioRT"],
+            path: "Sources/SysUtilitiesCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
                 .linkedFramework("AppKit"),
@@ -39,14 +39,14 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "RaycastLike",
-            dependencies: ["RaycastLikeCore"],
-            path: "Sources/RaycastLike"
+            name: "SysUtilities",
+            dependencies: ["SysUtilitiesCore"],
+            path: "Sources/SysUtilities"
         ),
         .testTarget(
-            name: "RaycastLikeTests",
-            dependencies: ["RaycastLikeCore", "RaycastLikeAudioRT"],
-            path: "Tests/RaycastLikeTests"
+            name: "SysUtilitiesTests",
+            dependencies: ["SysUtilitiesCore", "SysUtilitiesAudioRT"],
+            path: "Tests/SysUtilitiesTests"
         )
     ]
 )

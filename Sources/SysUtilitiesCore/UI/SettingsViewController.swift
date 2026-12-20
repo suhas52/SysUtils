@@ -95,7 +95,7 @@ public final class SettingsViewController: NSViewController {
     private let mouseActionsSwitch = NSSwitch()
     private let reverseMouseScrollSwitch = NSSwitch()
     private let launchAtLoginSwitch = NSSwitch()
-    private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "Start RaycastLike automatically when logging in.")
+    private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "Start SysUtilities automatically when logging in.")
 
     private let sottoEnableSwitch = NSSwitch()
     private let sottoStatusSubtitle = NSTextField(wrappingLabelWithString: "")
@@ -283,7 +283,7 @@ public final class SettingsViewController: NSViewController {
             .withSymbolConfiguration(symbolCfg)
         iconView.contentTintColor = .controlAccentColor
 
-        let titleLabel = NSTextField(labelWithString: "RaycastLike Settings")
+        let titleLabel = NSTextField(labelWithString: "SysUtilities Settings")
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
 
@@ -806,11 +806,11 @@ public final class SettingsViewController: NSViewController {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-            launchAtLoginSubtitle.stringValue = "Start RaycastLike automatically when logging in."
+            launchAtLoginSubtitle.stringValue = "Start SysUtilities automatically when logging in."
             launchAtLoginSubtitle.textColor = .secondaryLabelColor
         } catch {
             launchAtLoginSwitch.state = (SMAppService.mainApp.status == .enabled) ? .on : .off
-            launchAtLoginSubtitle.stringValue = "Launch at Login requires running the packaged RaycastLike.app bundle (\(error.localizedDescription))."
+            launchAtLoginSubtitle.stringValue = "Launch at Login requires running the packaged SysUtilities.app bundle (\(error.localizedDescription))."
             launchAtLoginSubtitle.textColor = .systemOrange
         }
     }

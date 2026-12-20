@@ -8,7 +8,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Compile-time identity. SOTTO_TEAM_ID is empty for unsigned local builds and
 # set from the signing identity for distributable builds.
 set(SOTTO_TEAM_ID "" CACHE STRING "Signing Team ID baked into the bridge auth check")
-set(SOTTO_BUNDLE_ID "com.suhas.RaycastLike" CACHE STRING "Authorized app bundle id")
+set(SOTTO_BUNDLE_ID "com.suhas.SysUtilities" CACHE STRING "Authorized app bundle id")
 
 include(FetchContent)
 FetchContent_Declare(libASPL

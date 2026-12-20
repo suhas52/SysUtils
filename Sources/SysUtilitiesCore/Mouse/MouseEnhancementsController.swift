@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 
 /// Replaces Hammerspoon's `mouse_actions` and `reverse_mouse_scroll` modules natively
-/// inside `RaycastLike` using a dedicated mouse/scroll `CGEventTap`.
+/// inside `SysUtilities` using a dedicated mouse/scroll `CGEventTap`.
 public final class MouseEnhancementsController: @unchecked Sendable {
     private let onSpaceAction: @MainActor @Sendable (InstantSpaceAction) -> Void
     private let onToggleMissionControl: @MainActor @Sendable () -> Void

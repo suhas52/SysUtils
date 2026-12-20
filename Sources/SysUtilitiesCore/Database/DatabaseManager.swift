@@ -74,7 +74,7 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 /// All SQLite C API calls are serialized on an internal queue so callers from any thread
 /// (UI, background indexers, or network updaters) can safely share one instance.
 public final class DatabaseManager: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.suhas.RaycastLike.database", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.suhas.SysUtilities.database", qos: .userInitiated)
     private var db: OpaquePointer?
 
     /// Default on-disk database location inside Application Support.
@@ -85,7 +85,7 @@ public final class DatabaseManager: @unchecked Sendable {
             appropriateFor: nil,
             create: true
         )
-        let dir = appSupport.appendingPathComponent("RaycastLike", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("SysUtilities", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("history.sqlite")
     }

@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Built-in registry of macOS System Settings deep links (and RaycastLike's own Settings)
+/// Built-in registry of macOS System Settings deep links (and SysUtilities' own Settings)
 /// searchable directly inside the App Launcher.
 public struct SystemSettingsPane: Sendable, Equatable, Hashable {
     public let paneKey: String
@@ -36,17 +36,17 @@ public struct SystemSettingsPane: Sendable, Equatable, Hashable {
             .withSymbolConfiguration(config) ?? NSImage()
     }
 
-    public static let raycastLikeSettings = SystemSettingsPane(
-        paneKey: "syspref.raycastlike.settings",
-        title: "RaycastLike Settings",
+    public static let sysUtilitiesSettings = SystemSettingsPane(
+        paneKey: "syspref.sysutilities.settings",
+        title: "SysUtilities Settings",
         subtitle: "Permissions, Hyper Key, Window Switcher, MiddleClick & Shortcuts",
         symbolName: "gearshape.fill",
-        urlString: "raycastlike://settings",
+        urlString: "sysutilities://settings",
         aliases: ["settings", "preferences", "permissions", "hyper", "middleclick", "shortcuts"]
     )
 
     public static let all: [SystemSettingsPane] = [
-        .raycastLikeSettings,
+        .sysUtilitiesSettings,
         // Connectivity & Power
         SystemSettingsPane(
             paneKey: "syspref.wifi",

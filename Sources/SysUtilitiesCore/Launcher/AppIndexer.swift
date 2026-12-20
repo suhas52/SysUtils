@@ -51,7 +51,7 @@ public final class AppIndexer: @unchecked Sendable {
     private var cachedApps: [AppEntry] = []
     private var watchers: [DispatchSourceFileSystemObject] = []
     private var refreshWorkItem: DispatchWorkItem?
-    private let watchQueue = DispatchQueue(label: "com.suhas.RaycastLike.appWatcher", qos: .utility)
+    private let watchQueue = DispatchQueue(label: "com.suhas.SysUtilities.appWatcher", qos: .utility)
 
     /// Thread-safe icon cache keyed by `app.path`.
     private let iconCache = NSCache<NSString, NSImage>()

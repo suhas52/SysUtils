@@ -1,9 +1,9 @@
 import Carbon
 import Foundation
 import os
-import RaycastLikeAudioRT
+import SysUtilitiesAudioRT
 import Testing
-@testable import RaycastLikeCore
+@testable import SysUtilitiesCore
 
 @Suite("MathParser")
 struct MathParserTests {
@@ -435,8 +435,8 @@ struct OcrAndCommandTests {
         let japanese = OcrService.cleanOcrText(["日本語の", "テストです"])
         #expect(japanese == "日本語のテストです")
 
-        let mixed = OcrService.cleanOcrText(["", "  RaycastLike  ", "日本語"])
-        #expect(mixed == "RaycastLike日本語")
+        let mixed = OcrService.cleanOcrText(["", "  SysUtilities  ", "日本語"])
+        #expect(mixed == "SysUtilities日本語")
     }
 
     @Test("SearchEngine exposes Clipboard History and OCR commands alongside apps")
