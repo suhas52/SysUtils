@@ -29,6 +29,8 @@ public final class YomitanViewController: NSViewController,
     private var activeTab: YomitanPanelTab = .lookup
     private var currentOutcome: YomitanLookupOutcome?
     private var displayedTerms: [YomitanTermResult] = []
+    private var isSentenceOverview = false
+    private var tokenCandidateIndices: [Int] = []
     private var selectedTokenIndex: Int?
     private var dictionaries: [YomitanDictionarySummary] = []
     private var lookupTask: Task<Void, Never>?
@@ -149,14 +151,24 @@ public final class YomitanViewController: NSViewController,
         }
 
         if activeTab == .lookup {
-            if event.keyCode == UInt16(kVK_DownArrow), flags.isEmpty, !displayedTerms.isEmpty {
-                let nextRow = min(displayedTerms.count - 1, max(0, termsTableView.selectedRow + 1))
+            let rowCount = currentLeftRowCount
+            if event.keyCode == UInt16(kVK_DownArrow), flags.isEmpty, rowCount > 0 {
+                let nextRow = min(rowCount - 1, max(0, termsTableView.selectedRow + 1))
                 selectTermRow(nextRow)
                 return true
             }
-            if event.keyCode == UInt16(kVK_UpArrow), flags.isEmpty, !displayedTerms.isEmpty {
+            if event.keyCode == UInt16(kVK_UpArrow), flags.isEmpty, rowCount > 0 {
                 let prevRow = max(0, termsTableView.selectedRow - 1)
                 selectTermRow(prevRow)
+                return true
+            }
+            if isSentenceOverview, event.keyCode == UInt16(kVK_Tab), flags.subtracting([.shift]).isEmpty {
+                cycleActiveTokenCandidate(forward: !flags.contains(.shift))
+                return true
+            }
+            if isSentenceOverview, flags == [.option],
+               event.keyCode == UInt16(kVK_RightArrow) || event.keyCode == UInt16(kVK_LeftArrow) {
+                cycleActiveTokenCandidate(forward: event.keyCode == UInt16(kVK_RightArrow))
                 return true
             }
         }
@@ -528,9 +540,11 @@ public final class YomitanViewController: NSViewController,
 
         if trimmed.isEmpty {
             currentOutcome = nil
+            isSentenceOverview = false
+            tokenCandidateIndices = []
             displayedTerms = []
             selectedTokenIndex = nil
-            rebuildTokenStrip(tokens: [])
+            rebuildTokenStrip(outcome: nil)
             termsTableView.reloadData()
             renderDetailEmptyState(hasEnabled: dictionaries.contains(where: \.enabled))
             lookupStatusLabel.stringValue = "Enter Japanese, kana, or romaji · ↑↓ navigate · ⎋ close"
@@ -551,23 +565,34 @@ public final class YomitanViewController: NSViewController,
     private func applyLookupOutcome(_ outcome: YomitanLookupOutcome) {
         currentOutcome = outcome
         selectedTokenIndex = nil
-        rebuildTokenStrip(tokens: outcome.tokens)
 
         if !outcome.hasEnabledDictionaries {
+            isSentenceOverview = false
+            tokenCandidateIndices = []
             displayedTerms = []
+            rebuildTokenStrip(outcome: nil)
             termsTableView.reloadData()
             renderDetailEmptyState(hasEnabled: false)
             lookupStatusLabel.stringValue = "No enabled dictionaries"
             return
         }
 
-        if outcome.terms.isEmpty, let firstWithResults = outcome.tokens.firstIndex(where: { !$0.results.isEmpty }) {
-            selectedTokenIndex = firstWithResults
-            displayedTerms = outcome.tokens[firstWithResults].results
-            refreshTokenButtonStates()
-        } else {
+        if outcome.tokens.count > 1 {
+            isSentenceOverview = true
+            tokenCandidateIndices = Array(repeating: 0, count: outcome.tokens.count)
+            selectedTokenIndex = 0
             displayedTerms = outcome.terms
+            rebuildTokenStrip(outcome: outcome)
+            termsTableView.reloadData()
+            selectTermRow(0)
+            lookupStatusLabel.stringValue = "\(outcome.tokens.count) words in sentence · ↑↓ switch word · ⇥ switch candidate · ⎋ close"
+            return
         }
+
+        isSentenceOverview = false
+        tokenCandidateIndices = []
+        displayedTerms = outcome.terms
+        rebuildTokenStrip(outcome: outcome)
 
         termsTableView.reloadData()
         if !displayedTerms.isEmpty {
@@ -576,37 +601,88 @@ public final class YomitanViewController: NSViewController,
             renderNoMatchState(outcome: outcome)
         }
 
-        let tokenNote = outcome.tokens.count > 1 ? " · \(outcome.tokens.count) segmented tokens" : ""
-        lookupStatusLabel.stringValue = "\(displayedTerms.count) entries\(tokenNote) · \(outcome.kanji.count) kanji"
+        lookupStatusLabel.stringValue = "\(displayedTerms.count) entries · \(outcome.kanji.count) kanji · ↑↓ navigate · ⎋ close"
+    }
+
+    private var currentLeftRowCount: Int {
+        if isSentenceOverview {
+            return currentOutcome?.tokens.count ?? 0
+        }
+        return displayedTerms.count
     }
 
     private func selectTermRow(_ row: Int) {
-        guard row >= 0, row < displayedTerms.count else { return }
+        guard row >= 0, row < currentLeftRowCount else { return }
         termsTableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         termsTableView.scrollRowToVisible(row)
-        renderTermDetail(displayedTerms[row], outcome: currentOutcome)
+
+        if isSentenceOverview, let outcome = currentOutcome, row < outcome.tokens.count {
+            selectedTokenIndex = row
+            refreshTokenButtonStates()
+            let token = outcome.tokens[row]
+            let candIdx = tokenCandidateIndices[row]
+            if candIdx < token.results.count {
+                renderTermDetail(token.results[candIdx], outcome: outcome, activeToken: token, selectedCandidateIndex: candIdx)
+            } else {
+                renderNoMatchState(outcome: outcome)
+            }
+            return
+        }
+
+        if row < displayedTerms.count {
+            renderTermDetail(displayedTerms[row], outcome: currentOutcome)
+        }
+    }
+
+    private func cycleActiveTokenCandidate(forward: Bool) {
+        guard isSentenceOverview,
+              let outcome = currentOutcome else { return }
+        let row = termsTableView.selectedRow
+        guard row >= 0, row < outcome.tokens.count else { return }
+        let count = outcome.tokens[row].results.count
+        guard count > 1 else { return }
+
+        let current = tokenCandidateIndices[row]
+        let next = (current + (forward ? 1 : -1) + count) % count
+        tokenCandidateIndices[row] = next
+        renderTermDetail(
+            outcome.tokens[row].results[next],
+            outcome: outcome,
+            activeToken: outcome.tokens[row],
+            selectedCandidateIndex: next
+        )
+        termsTableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+        termsTableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     }
 
     // MARK: - Segmented OCR Token Strip
 
-    private func rebuildTokenStrip(tokens: [YomitanSentenceToken]) {
+    private func rebuildTokenStrip(outcome: YomitanLookupOutcome?) {
         tokenStack.arrangedSubviews.forEach {
             tokenStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
 
-        guard tokens.count > 1 else {
+        guard let outcome, outcome.tokens.count > 1 else {
             tokenBarHeightConstraint.constant = 0
             return
         }
 
-        let allBtn = NSButton(title: "Full Match", target: self, action: #selector(tokenPillTapped(_:)))
-        allBtn.tag = -1
-        allBtn.bezelStyle = .rounded
-        allBtn.controlSize = .small
-        tokenStack.addArrangedSubview(allBtn)
+        let sentenceBtn = NSButton(title: "Sentence (\(outcome.tokens.count))", target: self, action: #selector(tokenPillTapped(_:)))
+        sentenceBtn.tag = -2
+        sentenceBtn.bezelStyle = .rounded
+        sentenceBtn.controlSize = .small
+        tokenStack.addArrangedSubview(sentenceBtn)
 
-        for (idx, token) in tokens.enumerated() {
+        if !outcome.terms.isEmpty && outcome.terms != outcome.tokens.first?.results {
+            let fullBtn = NSButton(title: "Full Match", target: self, action: #selector(tokenPillTapped(_:)))
+            fullBtn.tag = -1
+            fullBtn.bezelStyle = .rounded
+            fullBtn.controlSize = .small
+            tokenStack.addArrangedSubview(fullBtn)
+        }
+
+        for (idx, token) in outcome.tokens.enumerated() {
             let label = token.results.isEmpty ? token.surface : "\(token.surface) (\(token.reading.isEmpty ? token.baseExpression : token.reading))"
             let btn = NSButton(title: label, target: self, action: #selector(tokenPillTapped(_:)))
             btn.tag = idx
@@ -622,26 +698,49 @@ public final class YomitanViewController: NSViewController,
 
     private func refreshTokenButtonStates() {
         for case let button as NSButton in tokenStack.arrangedSubviews {
-            let isSelected = (button.tag == -1 && selectedTokenIndex == nil) || (button.tag == selectedTokenIndex)
+            let isSelected: Bool
+            if button.tag == -2 {
+                isSelected = isSentenceOverview
+            } else if button.tag == -1 {
+                isSelected = !isSentenceOverview
+            } else {
+                isSelected = isSentenceOverview && (button.tag == selectedTokenIndex)
+            }
             button.contentTintColor = isSelected ? .controlAccentColor : nil
         }
     }
 
     @objc private func tokenPillTapped(_ sender: NSButton) {
         guard let outcome = currentOutcome else { return }
-        if sender.tag < 0 {
+        if sender.tag == -1 {
+            isSentenceOverview = false
             selectedTokenIndex = nil
             displayedTerms = outcome.terms
-        } else if sender.tag < outcome.tokens.count {
-            selectedTokenIndex = sender.tag
-            displayedTerms = outcome.tokens[sender.tag].results
+            refreshTokenButtonStates()
+            termsTableView.reloadData()
+            if !displayedTerms.isEmpty {
+                selectTermRow(0)
+            } else {
+                renderNoMatchState(outcome: outcome)
+            }
+            return
         }
-        refreshTokenButtonStates()
-        termsTableView.reloadData()
-        if !displayedTerms.isEmpty {
-            selectTermRow(0)
-        } else {
-            renderNoMatchState(outcome: outcome)
+
+        if sender.tag == -2 {
+            isSentenceOverview = true
+            let row = max(0, min(selectedTokenIndex ?? 0, outcome.tokens.count - 1))
+            refreshTokenButtonStates()
+            termsTableView.reloadData()
+            selectTermRow(row)
+            return
+        }
+
+        if sender.tag >= 0 && sender.tag < outcome.tokens.count {
+            if !isSentenceOverview {
+                isSentenceOverview = true
+                termsTableView.reloadData()
+            }
+            selectTermRow(sender.tag)
         }
     }
 
@@ -690,8 +789,41 @@ public final class YomitanViewController: NSViewController,
         }
     }
 
-    private func renderTermDetail(_ term: YomitanTermResult, outcome: YomitanLookupOutcome?) {
+    private func renderTermDetail(
+        _ term: YomitanTermResult,
+        outcome: YomitanLookupOutcome?,
+        activeToken: YomitanSentenceToken? = nil,
+        selectedCandidateIndex: Int = 0
+    ) {
         clearDetailStack()
+
+        if let activeToken, activeToken.results.count > 1 {
+            let switcherRow = NSStackView()
+            switcherRow.orientation = .horizontal
+            switcherRow.alignment = .centerY
+            switcherRow.spacing = 6
+
+            let countLabel = NSTextField(labelWithString: "Matches (\(selectedCandidateIndex + 1)/\(activeToken.results.count)):")
+            countLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+            countLabel.textColor = .secondaryLabelColor
+            switcherRow.addArrangedSubview(countLabel)
+
+            for (idx, cand) in activeToken.results.prefix(8).enumerated() {
+                let btn = NSButton(title: cand.expression, target: self, action: #selector(candidateChipTapped(_:)))
+                btn.tag = idx
+                btn.bezelStyle = .rounded
+                btn.controlSize = .small
+                btn.contentTintColor = (idx == selectedCandidateIndex) ? .controlAccentColor : nil
+                switcherRow.addArrangedSubview(btn)
+            }
+
+            let hintLabel = NSTextField(labelWithString: "⇥ cycle")
+            hintLabel.font = .systemFont(ofSize: 10.5)
+            hintLabel.textColor = .tertiaryLabelColor
+            switcherRow.addArrangedSubview(hintLabel)
+
+            detailStack.addArrangedSubview(switcherRow)
+        }
 
         // 1. Headword + Reading + Copy Actions
         let headRow = NSStackView()
@@ -879,6 +1011,25 @@ public final class YomitanViewController: NSViewController,
         }
     }
 
+    @objc private func candidateChipTapped(_ sender: NSButton) {
+        guard isSentenceOverview, let outcome = currentOutcome else { return }
+        let row = termsTableView.selectedRow
+        guard row >= 0, row < outcome.tokens.count else { return }
+        let token = outcome.tokens[row]
+        let idx = sender.tag
+        guard idx >= 0, idx < token.results.count else { return }
+
+        tokenCandidateIndices[row] = idx
+        renderTermDetail(
+            token.results[idx],
+            outcome: outcome,
+            activeToken: token,
+            selectedCandidateIndex: idx
+        )
+        termsTableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
+        termsTableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
+
     private func makeDefinitionCard(block: YomitanDefinitionBlock, index: Int) -> NSView {
         let card = makeCardContainer()
         let inner = NSStackView()
@@ -894,15 +1045,37 @@ public final class YomitanViewController: NSViewController,
         for tag in (block.definitionTags + block.termTags).prefix(5) {
             metaRow.addArrangedSubview(makeBadge(text: tag, color: .secondaryLabelColor))
         }
+        for attr in block.attributions.prefix(2) {
+            metaRow.addArrangedSubview(makeBadge(text: attr, color: .tertiaryLabelColor))
+        }
         inner.addArrangedSubview(metaRow)
 
-        let bodyText = block.glossaryLines.isEmpty
-            ? "(No text gloss)"
-            : block.glossaryLines
-                .map { $0.hasPrefix("• ") ? $0 : "• \($0)" }
-                .joined(separator: "\n")
-        let bodyLabel = makeWrappingLabel(bodyText, font: .systemFont(ofSize: 13), color: .labelColor)
-        inner.addArrangedSubview(bodyLabel)
+        if block.glossaryLines.isEmpty {
+            inner.addArrangedSubview(makeWrappingLabel("(No text gloss)", font: .systemFont(ofSize: 13), color: .secondaryLabelColor))
+        } else {
+            var pendingBodyLines: [String] = []
+            func flushBodyLines() {
+                guard !pendingBodyLines.isEmpty else { return }
+                let text = pendingBodyLines.joined(separator: "\n")
+                pendingBodyLines.removeAll(keepingCapacity: true)
+                inner.addArrangedSubview(makeWrappingLabel(text, font: .systemFont(ofSize: 13), color: .labelColor))
+            }
+
+            for line in block.glossaryLines {
+                if line.hasPrefix("["), line.hasSuffix("]"), line.count > 2 {
+                    flushBodyLines()
+                    let tagText = String(line.dropFirst().dropLast())
+                    let tagBadge = makeBadge(text: tagText, color: .secondaryLabelColor)
+                    inner.addArrangedSubview(tagBadge)
+                } else if line.hasPrefix("例: ") || line.hasPrefix("   ") {
+                    flushBodyLines()
+                    inner.addArrangedSubview(makeWrappingLabel(line, font: .systemFont(ofSize: 12), color: .secondaryLabelColor))
+                } else {
+                    pendingBodyLines.append(line.hasPrefix("• ") ? line : "• \(line)")
+                }
+            }
+            flushBodyLines()
+        }
 
         card.addSubview(inner)
         NSLayoutConstraint.activate([
@@ -1191,7 +1364,7 @@ public final class YomitanViewController: NSViewController,
 
     public func numberOfRows(in tableView: NSTableView) -> Int {
         if tableView === termsTableView {
-            return displayedTerms.count
+            return currentLeftRowCount
         }
         if tableView === dictsTableView {
             return dictionaries.count
@@ -1212,15 +1385,57 @@ public final class YomitanViewController: NSViewController,
     public func tableViewSelectionDidChange(_ notification: Notification) {
         guard let tableView = notification.object as? NSTableView, tableView === termsTableView else { return }
         let row = termsTableView.selectedRow
-        guard row >= 0, row < displayedTerms.count else { return }
-        renderTermDetail(displayedTerms[row], outcome: currentOutcome)
+        guard row >= 0, row < currentLeftRowCount else { return }
+
+        if isSentenceOverview, let outcome = currentOutcome, row < outcome.tokens.count {
+            selectedTokenIndex = row
+            refreshTokenButtonStates()
+            let token = outcome.tokens[row]
+            let candIdx = tokenCandidateIndices[row]
+            if candIdx < token.results.count {
+                renderTermDetail(
+                    token.results[candIdx],
+                    outcome: outcome,
+                    activeToken: token,
+                    selectedCandidateIndex: candIdx
+                )
+            } else {
+                renderNoMatchState(outcome: outcome)
+            }
+            return
+        }
+
+        if row < displayedTerms.count {
+            renderTermDetail(displayedTerms[row], outcome: currentOutcome)
+        }
     }
 
     private func makeTermRowView(row: Int) -> NSView {
-        let term = displayedTerms[row]
+        let term: YomitanTermResult
+        let surfacePrefix: String?
+        if isSentenceOverview, let outcome = currentOutcome, row < outcome.tokens.count {
+            let token = outcome.tokens[row]
+            let candIdx = tokenCandidateIndices[row]
+            if let resolved = candIdx < token.results.count ? token.results[candIdx] : token.results.first {
+                term = resolved
+            } else {
+                let fallback = NSTableCellView()
+                let label = NSTextField(labelWithString: token.surface)
+                label.font = .systemFont(ofSize: 14, weight: .semibold)
+                label.frame = NSRect(x: 10, y: 16, width: 220, height: 20)
+                fallback.addSubview(label)
+                return fallback
+            }
+            surfacePrefix = token.surface != term.expression ? "\(token.surface) → " : nil
+        } else {
+            term = displayedTerms[row]
+            surfacePrefix = nil
+        }
+
         let cell = NSTableCellView()
 
-        let headword = NSTextField(labelWithString: term.expression)
+        let headwordText = (surfacePrefix ?? "") + term.expression
+        let headword = NSTextField(labelWithString: headwordText)
         headword.font = .systemFont(ofSize: 14, weight: .semibold)
         headword.lineBreakMode = .byTruncatingTail
 
@@ -1230,7 +1445,9 @@ public final class YomitanViewController: NSViewController,
         readingLabel.textColor = .secondaryLabelColor
         readingLabel.lineBreakMode = .byTruncatingTail
 
-        let firstGloss = term.definitions.first?.glossaryLines.first ?? ""
+        let firstGloss = term.definitions.first?.glossaryLines.first(where: { !$0.hasPrefix("[") && !$0.hasPrefix("例:") })
+            ?? term.definitions.first?.glossaryLines.first
+            ?? ""
         let subLabel = NSTextField(labelWithString: firstGloss)
         subLabel.font = .systemFont(ofSize: 11)
         subLabel.textColor = .tertiaryLabelColor

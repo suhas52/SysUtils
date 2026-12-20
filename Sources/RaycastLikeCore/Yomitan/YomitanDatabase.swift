@@ -119,6 +119,8 @@ public final class YomitanDatabase: @unchecked Sendable {
         try executeLocked("PRAGMA journal_mode = WAL;")
         try executeLocked("PRAGMA synchronous = NORMAL;")
         try executeLocked("PRAGMA temp_store = MEMORY;")
+        try executeLocked("PRAGMA cache_size = -32000;")
+        try executeLocked("PRAGMA mmap_size = 268435456;")
         try migrateLocked()
     }
 
@@ -560,7 +562,7 @@ public final class YomitanDatabase: @unchecked Sendable {
                 SELECT id, dictionary, expression, reading, definition_tags, term_tags, rules, score, glossary_json
                 FROM terms
                 WHERE \(column) IN (\(placeholders))
-                  AND dictionary IN (\(dictPlaceholders));
+                  AND +dictionary IN (\(dictPlaceholders));
                 """
                 try withStatementLocked(sql) { stmt in
                     var idx: Int32 = 1
@@ -608,7 +610,7 @@ public final class YomitanDatabase: @unchecked Sendable {
                 SELECT id, dictionary, expression, reading, definition_tags, term_tags, rules, score, glossary_json
                 FROM terms
                 WHERE \(column) >= ? AND \(column) < ?
-                  AND dictionary IN (\(dictPlaceholders))
+                  AND +dictionary IN (\(dictPlaceholders))
                 LIMIT ?;
                 """
                 try withStatementLocked(sql) { stmt in
@@ -652,7 +654,7 @@ public final class YomitanDatabase: @unchecked Sendable {
             SELECT dictionary, expression, mode, data_json
             FROM term_meta
             WHERE expression IN (\(exprPlaceholders))
-              AND dictionary IN (\(dictPlaceholders));
+              AND +dictionary IN (\(dictPlaceholders));
             """
             var rows: [RawTermMetaRow] = []
             try withStatementLocked(sql) { stmt in
@@ -703,7 +705,7 @@ public final class YomitanDatabase: @unchecked Sendable {
             SELECT dictionary, character, onyomi, kunyomi, tags, meanings_json, stats_json
             FROM kanji
             WHERE character IN (\(charPlaceholders))
-              AND dictionary IN (\(dictPlaceholders));
+              AND +dictionary IN (\(dictPlaceholders));
             """
             var kanjiRows: [RawKanjiRow] = []
             try withStatementLocked(kanjiSQL) { stmt in
@@ -742,7 +744,7 @@ public final class YomitanDatabase: @unchecked Sendable {
             SELECT dictionary, character, mode, data_json
             FROM kanji_meta
             WHERE character IN (\(charPlaceholders))
-              AND dictionary IN (\(dictPlaceholders));
+              AND +dictionary IN (\(dictPlaceholders));
             """
             var metaRows: [RawTermMetaRow] = []
             try withStatementLocked(metaSQL) { stmt in

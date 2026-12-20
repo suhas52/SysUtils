@@ -67,9 +67,10 @@ public final class YomitanLookupEngine: @unchecked Sendable {
         )
 
         // 2. Sentence segmentation when OCR/query is longer than 1 character and either didn't match
-        //    as a single word or appears to be a multi-word phrase/sentence.
+        //    as a single word or is a multi-word phrase/sentence. Skip segmentation for short matched words.
         var tokens: [YomitanSentenceToken] = []
-        if query.count > 1 && (terms.isEmpty || YomitanJapanese.containsJapanese(query)) {
+        let looksMultiWord = query.count >= 6 || query.contains(where: { $0.isWhitespace || isSentencePunctuation($0) })
+        if query.count > 1 && (terms.isEmpty || looksMultiWord) {
             let segmented = segmentSentence(
                 query,
                 enabledSet: enabledSet,
@@ -84,7 +85,7 @@ public final class YomitanLookupEngine: @unchecked Sendable {
         }
 
         // 3. Prefix fallback if exact/deinflected/segmentation found nothing (useful while typing)
-        if terms.isEmpty {
+        if terms.isEmpty && tokens.isEmpty {
             let variants = YomitanJapanese.generateLookupVariants(for: query)
             for variant in variants where !variant.isEmpty {
                 if let prefixRows = try? database.findTermsPrefix(prefix: variant, enabledDictionaries: enabledSet, limit: 35),
@@ -203,32 +204,47 @@ public final class YomitanLookupEngine: @unchecked Sendable {
                 continue
             }
 
-            let maxLen = min(14, maxScan - offset)
+            let maxLen = min(12, maxScan - offset)
             var matchedToken: YomitanSentenceToken?
 
             // Collect candidate slices of length maxLen...1 and their deinflections into one batched query.
-            var sliceInfos: [(length: Int, surface: String, candidateSet: [String: [DeinflectionCandidate]])] = []
+            var sliceInfos: [(length: Int, surface: String, hasKanji: Bool, candidateSet: [String: [DeinflectionCandidate]])] = []
             var batchedTerms = Set<String>()
 
             for len in stride(from: maxLen, through: 1, by: -1) {
                 let slice = String(chars[offset..<(offset + len)])
                 let variants = YomitanJapanese.generateLookupVariants(for: slice)
+                let hasKanji = slice.unicodeScalars.contains { YomitanJapanese.isKanji($0) }
                 var candMap: [String: [DeinflectionCandidate]] = [:]
                 for variant in variants {
-                    for cand in YomitanDeinflector.deinflect(variant, maxCandidates: 32) {
+                    for cand in YomitanDeinflector.deinflect(variant, maxCandidates: 24) {
                         candMap[cand.term, default: []].append(cand)
                         batchedTerms.insert(cand.term)
                     }
                 }
-                sliceInfos.append((len, slice, candMap))
+                sliceInfos.append((len, slice, hasKanji, candMap))
             }
 
             if let rows = try? database.findTermsExact(
                 candidates: Array(batchedTerms),
                 enabledDictionaries: enabledSet
             ), !rows.isEmpty {
+                struct ScoredSliceMatch {
+                    let length: Int
+                    let surface: String
+                    let isGeneralOrKanji: Bool
+                    let maxDictPrio: Int
+                    let maxScore: Int
+                    let matches: [(row: YomitanDatabase.RawTermRow, matchedSurface: String, reasons: [String], exact: Bool)]
+                }
+
+                var candidates: [ScoredSliceMatch] = []
                 for sliceInfo in sliceInfos {
                     var sliceMatches: [(row: YomitanDatabase.RawTermRow, matchedSurface: String, reasons: [String], exact: Bool)] = []
+                    var hasNonNameMatch = false
+                    var maxDictPrio = Int.min
+                    var maxScore = Int.min
+
                     for row in rows {
                         let rowRules = YomitanRuleFlags.parse(row.rules)
                         let cands = (sliceInfo.candidateSet[row.expression] ?? []) + (sliceInfo.candidateSet[row.reading] ?? [])
@@ -243,26 +259,60 @@ public final class YomitanLookupEngine: @unchecked Sendable {
                         }
                         if let best {
                             sliceMatches.append((row, sliceInfo.surface, best.reasons, best.reasons.isEmpty))
+                            if !row.dictionary.localizedCaseInsensitiveContains("JMnedict") {
+                                hasNonNameMatch = true
+                            }
+                            maxDictPrio = max(maxDictPrio, dictPriority[row.dictionary] ?? 0)
+                            maxScore = max(maxScore, row.score)
                         }
                     }
 
                     if !sliceMatches.isEmpty {
-                        let grouped = groupAndEnrich(
-                            matchedRows: sliceMatches,
-                            enabledSet: enabledSet,
-                            dictPriority: dictPriority,
-                            maxResults: 12
-                        )
-                        if let primary = grouped.first {
-                            matchedToken = YomitanSentenceToken(
+                        // Prefer general-dictionary matches over kana-only proper-name (JMnedict) matches
+                        // so names like `ことな` don't swallow `こと` + `ない` in normal sentences.
+                        let isGeneralOrKanji = hasNonNameMatch || (sliceInfo.hasKanji && sliceInfo.length >= 2)
+                        candidates.append(
+                            ScoredSliceMatch(
+                                length: sliceInfo.length,
                                 surface: sliceInfo.surface,
-                                reading: primary.reading,
-                                baseExpression: primary.expression,
-                                results: grouped
+                                isGeneralOrKanji: isGeneralOrKanji,
+                                maxDictPrio: maxDictPrio,
+                                maxScore: maxScore,
+                                matches: sliceMatches
                             )
-                            offset += sliceInfo.length
-                            break
-                        }
+                        )
+                    }
+                }
+
+                candidates.sort { lhs, rhs in
+                    if lhs.isGeneralOrKanji != rhs.isGeneralOrKanji {
+                        return lhs.isGeneralOrKanji
+                    }
+                    if lhs.length != rhs.length {
+                        return lhs.length > rhs.length
+                    }
+                    if lhs.maxDictPrio != rhs.maxDictPrio {
+                        return lhs.maxDictPrio > rhs.maxDictPrio
+                    }
+                    return lhs.maxScore > rhs.maxScore
+                }
+
+                for candidate in candidates {
+                    let grouped = groupAndEnrich(
+                        matchedRows: candidate.matches,
+                        enabledSet: enabledSet,
+                        dictPriority: dictPriority,
+                        maxResults: 12
+                    )
+                    if let primary = grouped.first {
+                        matchedToken = YomitanSentenceToken(
+                            surface: candidate.surface,
+                            reading: primary.reading,
+                            baseExpression: primary.expression,
+                            results: grouped
+                        )
+                        offset += candidate.length
+                        break
                     }
                 }
             }
@@ -298,7 +348,7 @@ public final class YomitanLookupEngine: @unchecked Sendable {
             var matchedSurface: String
             var reasons: [String]
             var exact: Bool
-            var definitions: [YomitanDefinitionBlock] = []
+            var rawRows: [YomitanDatabase.RawTermRow] = []
             var seenDefIDs = Set<Int64>()
         }
 
@@ -326,22 +376,7 @@ public final class YomitanLookupEngine: @unchecked Sendable {
             }
 
             if bucket.seenDefIDs.insert(row.id).inserted {
-                let defTags = row.definitionTags.split(separator: " ").map(String.init)
-                let termTags = row.termTags.split(separator: " ").map(String.init)
-                let lines = YomitanGlossaryParser.parseGlossaryLines(fromJSON: row.glossaryJSON)
-                bucket.definitions.append(
-                    YomitanDefinitionBlock(
-                        id: row.id,
-                        dictionary: row.dictionary,
-                        expression: row.expression,
-                        reading: row.reading,
-                        definitionTags: defTags,
-                        termTags: termTags,
-                        rules: row.rules,
-                        score: row.score,
-                        glossaryLines: lines
-                    )
-                )
+                bucket.rawRows.append(row)
             }
             bucketsByKey[key] = bucket
         }
@@ -361,11 +396,21 @@ public final class YomitanLookupEngine: @unchecked Sendable {
             }
         }
 
-        var results: [YomitanTermResult] = []
-        results.reserveCapacity(bucketsByKey.count)
+        struct RankedBucket {
+            var bucket: GroupBucket
+            let sortedRows: [YomitanDatabase.RawTermRow]
+            let frequencies: [YomitanFrequencyInfo]
+            let pitches: [YomitanPitchPattern]
+            let bestFreq: Double?
+            let topDictPrio: Int
+            let topScore: Int
+        }
+
+        var ranked: [RankedBucket] = []
+        ranked.reserveCapacity(bucketsByKey.count)
 
         for bucket in bucketsByKey.values {
-            let sortedDefs = bucket.definitions.sorted { lhs, rhs in
+            let sortedRows = bucket.rawRows.sorted { lhs, rhs in
                 let pL = dictPriority[lhs.dictionary] ?? 0
                 let pR = dictPriority[rhs.dictionary] ?? 0
                 if pL != pR { return pL > pR }
@@ -400,41 +445,30 @@ public final class YomitanLookupEngine: @unchecked Sendable {
                 }
             }
 
-            var allTags: [String] = []
-            var seenTags = Set<String>()
-            for def in sortedDefs {
-                for t in def.termTags + def.definitionTags where !t.isEmpty {
-                    if seenTags.insert(t).inserted {
-                        allTags.append(t)
-                    }
-                }
-            }
-
             let bestFreq = frequencies.compactMap(\.numericValue).min()
-            results.append(
-                YomitanTermResult(
-                    expression: bucket.expression,
-                    reading: bucket.reading,
-                    matchedSurface: bucket.matchedSurface,
-                    deinflectionReasons: bucket.reasons,
-                    definitions: sortedDefs,
+            let topDictPrio = dictPriority[sortedRows.first?.dictionary ?? ""] ?? 0
+            let topScore = sortedRows.first?.score ?? 0
+            ranked.append(
+                RankedBucket(
+                    bucket: bucket,
+                    sortedRows: sortedRows,
                     frequencies: frequencies,
                     pitches: pitches,
-                    allTags: allTags,
-                    bestFrequencyRank: bestFreq,
-                    isExactSurfaceMatch: bucket.exact
+                    bestFreq: bestFreq,
+                    topDictPrio: topDictPrio,
+                    topScore: topScore
                 )
             )
         }
 
-        results.sort { lhs, rhs in
-            if lhs.isExactSurfaceMatch != rhs.isExactSurfaceMatch {
-                return lhs.isExactSurfaceMatch
+        ranked.sort { lhs, rhs in
+            if lhs.bucket.exact != rhs.bucket.exact {
+                return lhs.bucket.exact
             }
-            if lhs.deinflectionReasons.count != rhs.deinflectionReasons.count {
-                return lhs.deinflectionReasons.count < rhs.deinflectionReasons.count
+            if lhs.bucket.reasons.count != rhs.bucket.reasons.count {
+                return lhs.bucket.reasons.count < rhs.bucket.reasons.count
             }
-            switch (lhs.bestFrequencyRank, rhs.bestFrequencyRank) {
+            switch (lhs.bestFreq, rhs.bestFreq) {
             case let (l?, r?) where l != r:
                 return l < r
             case (_?, nil):
@@ -444,17 +478,56 @@ public final class YomitanLookupEngine: @unchecked Sendable {
             default:
                 break
             }
-            let lTopPrio = dictPriority[lhs.definitions.first?.dictionary ?? ""] ?? 0
-            let rTopPrio = dictPriority[rhs.definitions.first?.dictionary ?? ""] ?? 0
-            if lTopPrio != rTopPrio {
-                return lTopPrio > rTopPrio
+            if lhs.topDictPrio != rhs.topDictPrio {
+                return lhs.topDictPrio > rhs.topDictPrio
             }
-            let lScore = lhs.definitions.first?.score ?? 0
-            let rScore = rhs.definitions.first?.score ?? 0
-            return lScore > rScore
+            return lhs.topScore > rhs.topScore
         }
 
-        return Array(results.prefix(maxResults))
+        // Parse glossary JSON only for the surviving top entries to keep large dictionary lookups fast.
+        return ranked.prefix(maxResults).map { entry in
+            var definitions: [YomitanDefinitionBlock] = []
+            definitions.reserveCapacity(entry.sortedRows.count)
+
+            var allTags: [String] = []
+            var seenTags = Set<String>()
+
+            for row in entry.sortedRows {
+                let defTags = row.definitionTags.split(separator: " ").map(String.init)
+                let termTags = row.termTags.split(separator: " ").map(String.init)
+                for t in termTags + defTags where !t.isEmpty && seenTags.insert(t).inserted {
+                    allTags.append(t)
+                }
+                let parsed = YomitanGlossaryParser.parseGlossary(fromJSON: row.glossaryJSON)
+                definitions.append(
+                    YomitanDefinitionBlock(
+                        id: row.id,
+                        dictionary: row.dictionary,
+                        expression: row.expression,
+                        reading: row.reading,
+                        definitionTags: defTags,
+                        termTags: termTags,
+                        rules: row.rules,
+                        score: row.score,
+                        glossaryLines: parsed.lines,
+                        attributions: parsed.attributions
+                    )
+                )
+            }
+
+            return YomitanTermResult(
+                expression: entry.bucket.expression,
+                reading: entry.bucket.reading,
+                matchedSurface: entry.bucket.matchedSurface,
+                deinflectionReasons: entry.bucket.reasons,
+                definitions: definitions,
+                frequencies: entry.frequencies,
+                pitches: entry.pitches,
+                allTags: allTags,
+                bestFrequencyRank: entry.bestFreq,
+                isExactSurfaceMatch: entry.bucket.exact
+            )
+        }
     }
 
     private func fetchKanjiDetails(

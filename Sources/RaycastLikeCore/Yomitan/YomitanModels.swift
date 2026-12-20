@@ -91,6 +91,31 @@ public struct YomitanDefinitionBlock: Sendable, Equatable {
     public let rules: String
     public let score: Int
     public let glossaryLines: [String]
+    public let attributions: [String]
+
+    public init(
+        id: Int64,
+        dictionary: String,
+        expression: String,
+        reading: String,
+        definitionTags: [String],
+        termTags: [String],
+        rules: String,
+        score: Int,
+        glossaryLines: [String],
+        attributions: [String] = []
+    ) {
+        self.id = id
+        self.dictionary = dictionary
+        self.expression = expression
+        self.reading = reading
+        self.definitionTags = definitionTags
+        self.termTags = termTags
+        self.rules = rules
+        self.score = score
+        self.glossaryLines = glossaryLines
+        self.attributions = attributions
+    }
 }
 
 /// Grouped, information-rich term entry displayed in the Yomitan viewer.
@@ -144,17 +169,28 @@ public struct YomitanLookupOutcome: Sendable, Equatable {
 /// Converts Yomitan `glossary_json`, `term_meta.data_json`, and `kanji` JSON payloads
 /// into clean human-readable lines and structured metadata without requiring a WebView.
 public enum YomitanGlossaryParser {
-    public static func parseGlossaryLines(fromJSON jsonString: String) -> [String] {
+    public struct ParsedGlossary: Sendable, Equatable {
+        public let lines: [String]
+        public let attributions: [String]
+    }
+
+    public static func parseGlossary(fromJSON jsonString: String) -> ParsedGlossary {
         guard let data = jsonString.data(using: .utf8),
               let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
-            return []
+            return ParsedGlossary(lines: [], attributions: [])
         }
 
         var lines: [String] = []
+        var attributions: [String] = []
+        var seenAttrs = Set<String>()
         for item in array {
-            extractGlossaryItem(item, into: &lines)
+            extractGlossaryItem(item, into: &lines, attributions: &attributions, seenAttrs: &seenAttrs)
         }
-        return deduplicateConsecutiveEmpty(lines)
+        return ParsedGlossary(lines: deduplicateConsecutiveEmpty(lines), attributions: attributions)
+    }
+
+    public static func parseGlossaryLines(fromJSON jsonString: String) -> [String] {
+        parseGlossary(fromJSON: jsonString).lines
     }
 
     public static func parseFrequency(dictionary: String, readingFilter: String?, dataJSON: String) -> YomitanFrequencyInfo? {
@@ -256,7 +292,12 @@ public enum YomitanGlossaryParser {
         return []
     }
 
-    private static func extractGlossaryItem(_ item: Any, into lines: inout [String]) {
+    private static func extractGlossaryItem(
+        _ item: Any,
+        into lines: inout [String],
+        attributions: inout [String],
+        seenAttrs: inout Set<String>
+    ) {
         if let text = item as? String {
             for line in text.components(separatedBy: .newlines) {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -281,12 +322,19 @@ public enum YomitanGlossaryParser {
         switch type {
         case "text":
             if let text = dict["text"] as? String {
-                extractGlossaryItem(text, into: &lines)
+                extractGlossaryItem(text, into: &lines, attributions: &attributions, seenAttrs: &seenAttrs)
             }
         case "structured-content":
             if let content = dict["content"] {
                 var buffer = ""
-                renderStructured(content, into: &buffer, lines: &lines, inList: false)
+                renderStructured(
+                    content,
+                    into: &buffer,
+                    lines: &lines,
+                    attributions: &attributions,
+                    seenAttrs: &seenAttrs,
+                    inList: false
+                )
                 flushBuffer(&buffer, into: &lines)
             }
         case "image":
@@ -297,10 +345,47 @@ public enum YomitanGlossaryParser {
         }
     }
 
+    private static let tagDataContents: Set<String> = [
+        "part-of-speech-info", "misc-info", "field-info", "dialect-info"
+    ]
+    private static let attributionDataContents: Set<String> = [
+        "attribution", "attribution-footnote", "graphic-attribution"
+    ]
+    private static let labelDataContents: Set<String> = [
+        "forms-label", "sense-note-label", "info-gloss-label", "reference-label"
+    ]
+
+    private static func isInlineTagNode(_ node: Any) -> Bool {
+        guard let dict = node as? [String: Any],
+              let data = dict["data"] as? [String: Any] else {
+            return false
+        }
+        if let contentType = data["content"] as? String, tagDataContents.contains(contentType) {
+            return true
+        }
+        if (data["class"] as? String) == "tag" {
+            return true
+        }
+        return false
+    }
+
+    private static func extractPlainText(_ node: Any) -> String {
+        if let str = node as? String { return str }
+        if let arr = node as? [Any] {
+            return arr.map(extractPlainText).joined()
+        }
+        guard let dict = node as? [String: Any] else { return "" }
+        let tag = (dict["tag"] as? String) ?? ""
+        if tag == "rp" || tag == "rt" { return "" }
+        return dict["content"].map(extractPlainText) ?? ""
+    }
+
     private static func renderStructured(
         _ node: Any,
         into buffer: inout String,
         lines: inout [String],
+        attributions: inout [String],
+        seenAttrs: inout Set<String>,
         inList: Bool
     ) {
         if let str = node as? String {
@@ -308,12 +393,92 @@ public enum YomitanGlossaryParser {
             return
         }
         if let arr = node as? [Any] {
-            for child in arr {
-                renderStructured(child, into: &buffer, lines: &lines, inList: inList)
+            var pendingTags: [String] = []
+            func flushPendingTags() {
+                guard !pendingTags.isEmpty else { return }
+                let joined = pendingTags.joined(separator: " · ")
+                pendingTags.removeAll(keepingCapacity: true)
+                flushBuffer(&buffer, into: &lines)
+                lines.append("[\(joined)]")
             }
+
+            for child in arr {
+                if isInlineTagNode(child) {
+                    let text = extractPlainText(child).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty {
+                        pendingTags.append(text)
+                    }
+                } else {
+                    flushPendingTags()
+                    renderStructured(
+                        child,
+                        into: &buffer,
+                        lines: &lines,
+                        attributions: &attributions,
+                        seenAttrs: &seenAttrs,
+                        inList: inList
+                    )
+                }
+            }
+            flushPendingTags()
             return
         }
         guard let dict = node as? [String: Any] else { return }
+
+        let dataContent = (dict["data"] as? [String: Any])?["content"] as? String
+        if let dataContent, attributionDataContents.contains(dataContent) {
+            let attrText = extractPlainText(dict).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !attrText.isEmpty && seenAttrs.insert(attrText).inserted {
+                attributions.append(attrText)
+            }
+            return
+        }
+
+        if let dataContent, tagDataContents.contains(dataContent) || ((dict["data"] as? [String: Any])?["class"] as? String) == "tag" {
+            let text = extractPlainText(dict).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                flushBuffer(&buffer, into: &lines)
+                lines.append("[\(text)]")
+            }
+            return
+        }
+
+        if let dataContent, labelDataContents.contains(dataContent) {
+            let text = extractPlainText(dict).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                if !buffer.isEmpty && !buffer.hasSuffix(" ") {
+                    buffer.append(" ")
+                }
+                buffer.append("\(text): ")
+            }
+            return
+        }
+
+        if dataContent == "example-sentence-a" {
+            flushBuffer(&buffer, into: &lines)
+            var exBuf = ""
+            if let content = dict["content"] {
+                renderStructured(content, into: &exBuf, lines: &lines, attributions: &attributions, seenAttrs: &seenAttrs, inList: false)
+            }
+            let cleaned = exBuf.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                lines.append("例: \(cleaned)")
+            }
+            return
+        }
+
+        if dataContent == "example-sentence-b" {
+            flushBuffer(&buffer, into: &lines)
+            var exBuf = ""
+            if let content = dict["content"] {
+                renderStructured(content, into: &exBuf, lines: &lines, attributions: &attributions, seenAttrs: &seenAttrs, inList: false)
+            }
+            let cleaned = exBuf.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                lines.append("   \(cleaned)")
+            }
+            return
+        }
 
         let tag = (dict["tag"] as? String) ?? ""
         switch tag {
@@ -332,7 +497,7 @@ public enum YomitanGlossaryParser {
             flushBuffer(&buffer, into: &lines)
             var liBuf = ""
             if let content = dict["content"] {
-                renderStructured(content, into: &liBuf, lines: &lines, inList: true)
+                renderStructured(content, into: &liBuf, lines: &lines, attributions: &attributions, seenAttrs: &seenAttrs, inList: true)
             }
             let trimmed = liBuf.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -342,7 +507,7 @@ public enum YomitanGlossaryParser {
         case "div", "p", "ul", "ol", "details", "summary", "tr":
             flushBuffer(&buffer, into: &lines)
             if let content = dict["content"] {
-                renderStructured(content, into: &buffer, lines: &lines, inList: tag == "ul" || tag == "ol")
+                renderStructured(content, into: &buffer, lines: &lines, attributions: &attributions, seenAttrs: &seenAttrs, inList: tag == "ul" || tag == "ol")
             }
             flushBuffer(&buffer, into: &lines)
             return
@@ -351,12 +516,12 @@ public enum YomitanGlossaryParser {
                 buffer.append(" · ")
             }
             if let content = dict["content"] {
-                renderStructured(content, into: &buffer, lines: &lines, inList: inList)
+                renderStructured(content, into: &buffer, lines: &lines, attributions: &attributions, seenAttrs: &seenAttrs, inList: inList)
             }
             return
         default:
             if let content = dict["content"] {
-                renderStructured(content, into: &buffer, lines: &lines, inList: inList)
+                renderStructured(content, into: &buffer, lines: &lines, attributions: &attributions, seenAttrs: &seenAttrs, inList: inList)
             }
         }
     }

@@ -573,6 +573,30 @@ struct YomitanTests {
         let lines = YomitanGlossaryParser.parseGlossaryLines(fromJSON: structuredJSON)
         #expect(lines == ["• to eat", "• to consume"])
 
+        // Jitendex-style part-of-speech tag spans and attribution footer
+        let jitendexJSON = """
+        [
+          {"type": "structured-content", "content": [
+            {"tag": "div", "data": {"content": "sense-group"}, "content": [
+              {"tag": "span", "data": {"class": "tag", "content": "part-of-speech-info"}, "content": "noun"},
+              {"tag": "span", "data": {"class": "tag", "content": "part-of-speech-info"}, "content": "suru"},
+              {"tag": "span", "data": {"class": "tag", "content": "part-of-speech-info"}, "content": "transitive"},
+              {"tag": "div", "data": {"content": "sense"}, "content": {
+                "tag": "ul", "data": {"content": "glossary"}, "content": [
+                  {"tag": "li", "content": "anime adaptation"}
+                ]
+              }}
+            ]},
+            {"tag": "div", "data": {"content": "attribution"}, "content": {
+              "tag": "a", "href": "https://example.com", "content": "JMdict"
+            }}
+          ]}
+        ]
+        """
+        let parsedJitendex = YomitanGlossaryParser.parseGlossary(fromJSON: jitendexJSON)
+        #expect(parsedJitendex.lines == ["[noun · suru · transitive]", "• anime adaptation"])
+        #expect(parsedJitendex.attributions == ["JMdict"])
+
         let freq = YomitanGlossaryParser.parseFrequency(
             dictionary: "JPDB",
             readingFilter: "たべる",
@@ -679,5 +703,43 @@ struct YomitanTests {
         let disabledOutcome = engine.lookup("食べる")
         #expect(disabledOutcome.hasEnabledDictionaries == false)
         #expect(disabledOutcome.terms.isEmpty)
+    }
+
+    @Test("Sentence segmentation prefers general dictionary words over kana-only JMnedict names")
+    func sentenceSegmentationSkipsKanaOnlyProperNames() async throws {
+        let baseDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yomitan-seg-\(UUID().uuidString)", isDirectory: true)
+        let generalDir = baseDir.appendingPathComponent("general", isDirectory: true)
+        let namesDir = baseDir.appendingPathComponent("names", isDirectory: true)
+        try FileManager.default.createDirectory(at: generalDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: namesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+
+        try #"{"title":"Jitendex","revision":"1","sequenced":true,"format":3}"#
+            .write(to: generalDir.appendingPathComponent("index.json"), atomically: true, encoding: .utf8)
+        try """
+        [
+          ["こと", "こと", "", "", 200, ["thing; matter"], 1, ""],
+          ["ない", "ない", "adj-i", "adj-i", 200, ["nonexistent"], 2, ""],
+          ["聞く", "きく", "v5", "v5", 200, ["to hear"], 3, ""]
+        ]
+        """.write(to: generalDir.appendingPathComponent("term_bank_1.json"), atomically: true, encoding: .utf8)
+
+        try #"{"title":"JMnedict","revision":"1","sequenced":true,"format":3}"#
+            .write(to: namesDir.appendingPathComponent("index.json"), atomically: true, encoding: .utf8)
+        try """
+        [
+          ["ことな", "ことな", "", "", 0, ["Kotona (female name)"], 1, ""]
+        ]
+        """.write(to: namesDir.appendingPathComponent("term_bank_1.json"), atomically: true, encoding: .utf8)
+
+        let db = try YomitanDatabase(inMemory: true)
+        _ = try await YomitanImporter.importExtractedDirectory(at: generalDir, into: db)
+        _ = try await YomitanImporter.importExtractedDirectory(at: namesDir, into: db)
+
+        let engine = YomitanLookupEngine(database: db)
+        let outcome = engine.lookup("聞いたことない")
+        let bases = outcome.tokens.map(\.baseExpression)
+        #expect(bases == ["聞く", "こと", "ない"])
     }
 }
