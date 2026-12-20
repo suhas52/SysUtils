@@ -1,5 +1,7 @@
 import Carbon
 import Foundation
+import os
+import RaycastLikeAudioRT
 import Testing
 @testable import RaycastLikeCore
 
@@ -920,5 +922,154 @@ struct MouseEnhancementsTests {
         let reversed = MouseActionsLogic.reversedMouseScrollDeltas(deltaY: -3, deltaX: 4, isContinuous: 0)
         #expect(reversed?.deltaY == 3)
         #expect(reversed?.deltaX == -4)
+    }
+}
+
+@Suite("NoiseCancelling (Sotto)")
+struct NoiseCancellingTests {
+    private final class MockDenoiser: DenoiseProcessing, @unchecked Sendable {
+        let hopSize = 480
+        var lastAttenDb: Float?
+        var resetCount = 0
+        var shouldFail = false
+
+        func setAttenLimitDb(_ db: Float) { lastAttenDb = db }
+        func reset() { resetCount += 1 }
+        func process(_ input: [Float]) -> [Float]? {
+            if shouldFail { return nil }
+            return input.map { $0 * 0.5 }
+        }
+    }
+
+    private final class MockAudioSystem: AudioSystem, @unchecked Sendable {
+        var devices: [MicDevice]
+        var defaultUID: String
+        var listener: (@Sendable () -> Void)?
+
+        init(devices: [MicDevice], defaultUID: String) {
+            self.devices = devices
+            self.defaultUID = defaultUID
+        }
+
+        func inputDevices() -> [MicDevice] { devices }
+        func defaultInputDeviceUID() -> String { defaultUID }
+        func onDevicesChanged(_ cb: @escaping @Sendable () -> Void) { listener = cb }
+    }
+
+    @Test("Lock-free SPSC ring writes, reads, and reports fill level accurately")
+    func spscRingRoundTrip() throws {
+        let ring = try #require(spsc_create(16))
+        defer { spsc_destroy(ring) }
+
+        let input: [Float] = [1, 2, 3, 4, 5]
+        let written = input.withUnsafeBufferPointer { spsc_write(ring, $0.baseAddress, UInt32(input.count)) }
+        #expect(written == 5)
+        #expect(spsc_fill(ring) == 5)
+
+        var output = [Float](repeating: 0, count: 5)
+        let read = output.withUnsafeMutableBufferPointer { spsc_read(ring, $0.baseAddress, 5) }
+        #expect(read == 5)
+        #expect(output == input)
+        #expect(spsc_fill(ring) == 0)
+    }
+
+    @Test("AudioConverter resampler converts 44.1kHz mono frames to 48kHz")
+    func audioConverterResampler() throws {
+        let rs = try #require(rs_create(44100.0, 48000.0))
+        defer { rs_destroy(rs) }
+
+        let input = [Float](repeating: 0.25, count: 441)
+        var output = [Float](repeating: 0, count: 600)
+        let outCount = UInt32(output.count)
+        let produced = input.withUnsafeBufferPointer { ip in
+            output.withUnsafeMutableBufferPointer { op in
+                rs_process(rs, ip.baseAddress, UInt32(input.count), op.baseAddress, outCount)
+            }
+        }
+        #expect(produced >= 450 && produced <= 512)
+    }
+
+    @Test("DspChain maps strength, applies reset/bypass, and fails open on denoiser errors")
+    func dspChainBehavior() {
+        let mock = MockDenoiser()
+        let chain = DspChain(denoiser: mock)
+        let hop = [Float](repeating: 1.0, count: 480)
+
+        chain.requestStrength(90)
+        chain.requestReset()
+        let denoised = chain.processHop(hop)
+        #expect(mock.lastAttenDb == Float(90) * 0.4)
+        #expect(mock.resetCount == 1)
+        #expect(denoised == [Float](repeating: 0.5, count: 480))
+
+        chain.requestStrength(100)
+        _ = chain.processHop(hop)
+        #expect(mock.lastAttenDb == 100.0)
+
+        chain.setBypass(true)
+        #expect(chain.processHop(hop) == hop)
+
+        chain.setBypass(false)
+        mock.shouldFail = true
+        #expect(chain.processHop(hop) == hop)
+    }
+
+    @Test("DeviceMonitor hides Sotto virtual devices and falls back on unplug")
+    func deviceMonitorFallback() {
+        let sys = MockAudioSystem(
+            devices: [
+                MicDevice(uid: "SottoMicrophone", name: "Sotto Microphone"),
+                MicDevice(uid: "SottoBridge", name: "Sotto Bridge"),
+                MicDevice(uid: "usb-mic", name: "USB Mic"),
+                MicDevice(uid: "builtin-mic", name: "MacBook Pro Mic")
+            ],
+            defaultUID: "builtin-mic"
+        )
+        let monitor = DeviceMonitor(system: sys)
+        #expect(monitor.physicalInputs.count == 2)
+        monitor.select(uid: "usb-mic")
+
+        let rebuiltBox = OSAllocatedUnfairLock<MicDevice?>(initialState: nil)
+        monitor.onNeedRebuild = { device in
+            rebuiltBox.withLock { $0 = device }
+        }
+        sys.devices = [MicDevice(uid: "builtin-mic", name: "MacBook Pro Mic")]
+        sys.listener?()
+
+        #expect(rebuiltBox.withLock { $0 }?.uid == "builtin-mic")
+        #expect(monitor.selectedUID == "builtin-mic")
+    }
+
+    @Test("Watchdog triggers hard bypass on sustained overload and recovers after cooldown")
+    func watchdogBypassAndRecovery() {
+        let wd = SottoWatchdog()
+        for i in 0..<25 {
+            wd.recordCapture(energy: 1.0)
+            wd.recordHopTime(0.009)
+            wd.tick(now: Double(i) * 0.01)
+        }
+        #expect(wd.shouldBypass == true)
+        #expect(wd.state == .overloadHard)
+
+        for i in 0..<60 {
+            wd.recordCapture(energy: 1.0)
+            wd.recordHopTime(0.001)
+            wd.tick(now: 35.0 + Double(i) * 0.01)
+        }
+        #expect(wd.shouldBypass == false)
+        #expect(wd.state == .ok)
+    }
+
+    @Test("DFNDenoiser loads libsotto_denoiser.dylib when built and denoises a 480-sample hop")
+    func dfnDenoiserDynamicLoad() throws {
+        guard SottoDenoiserBridge.shared.isAvailable else {
+            return
+        }
+        let denoiser = try #require(DFNDenoiser())
+        #expect(denoiser.hopSize == 480)
+        denoiser.setAttenLimitDb(36.0)
+        let input = [Float](repeating: 0.0, count: 480)
+        let output = try #require(denoiser.process(input))
+        #expect(output.count == 480)
     }
 }

@@ -28,6 +28,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var middleClickController: MiddleClickController!
     private var instantSpaceSwitcherController: InstantSpaceSwitcherController!
     private var mouseEnhancementsController: MouseEnhancementsController!
+    private var noiseCancellingController: NoiseCancellingController!
     private var menuBarController: MenuBarController!
 
     private var previousFrontmostApp: NSRunningApplication?
@@ -162,6 +163,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 MouseEnhancementsController.toggleMissionControl()
             }
         )
+        noiseCancellingController = NoiseCancellingController()
+        noiseCancellingController.onStatusChanged = { [weak self] in
+            self?.settingsViewController?.refreshState()
+        }
 
         do {
             yomitanDatabase = try YomitanDatabase()
@@ -177,6 +182,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         try? database.seedDefaultShortcutsIfNeeded(LauncherCommand.defaultShortcutSeeds)
         reloadAppShortcuts()
         clipboardMonitor.start()
+        noiseCancellingController.startIfEnabled()
 
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
@@ -208,6 +214,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         windowSwitcherController?.cancel()
         middleClickController?.stop()
         mouseEnhancementsController?.stop()
+        noiseCancellingController?.stop()
         hotkeyMonitor?.stop()
         clipboardMonitor?.stop()
         appIndexer?.stopWatching()
@@ -329,6 +336,17 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                         instantSpaceSwitcherEnabled: false,
                         mouseActionsEnabled: false,
                         reverseMouseScrollEnabled: false,
+                        sottoStatus: NoiseCancellingController.StatusSnapshot(
+                            isEnabled: false,
+                            isRunning: false,
+                            strength: 90,
+                            selectedMicUID: "",
+                            availableMics: [],
+                            driverInstalled: false,
+                            bridgeReady: false,
+                            dylibAvailable: false,
+                            statusMessage: ""
+                        ),
                         indexedAppCount: 0,
                         yomitanDictionaryCount: 0
                     )
@@ -342,6 +360,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                     instantSpaceSwitcherEnabled: self.isInstantSpaceSwitcherEnabled,
                     mouseActionsEnabled: self.isMouseActionsEnabled,
                     reverseMouseScrollEnabled: self.isReverseMouseScrollEnabled,
+                    sottoStatus: self.noiseCancellingController.statusSnapshot(),
                     indexedAppCount: self.appIndexer.currentApps().count,
                     yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
                 )
@@ -372,6 +391,18 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             },
             onSetReverseMouseScrollEnabled: { [weak self] enabled in
                 self?.setReverseMouseScrollEnabled(enabled)
+            },
+            onSetSottoEnabled: { [weak self] enabled in
+                self?.noiseCancellingController.setEnabled(enabled)
+            },
+            onSelectSottoMic: { [weak self] uid in
+                self?.noiseCancellingController.selectMicrophone(uid: uid)
+            },
+            onSetSottoStrength: { [weak self] strength in
+                self?.noiseCancellingController.strength = strength
+            },
+            onInstallSottoDriver: { [weak self] in
+                self?.noiseCancellingController.installDriverAndRefresh()
             },
             onRefreshApps: { [weak self] in
                 guard let self else { return 0 }

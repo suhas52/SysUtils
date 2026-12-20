@@ -23,6 +23,7 @@ public final class SettingsViewController: NSViewController {
         public let instantSpaceSwitcherEnabled: Bool
         public let mouseActionsEnabled: Bool
         public let reverseMouseScrollEnabled: Bool
+        public let sottoStatus: NoiseCancellingController.StatusSnapshot
         public let indexedAppCount: Int
         public let yomitanDictionaryCount: Int
 
@@ -35,6 +36,7 @@ public final class SettingsViewController: NSViewController {
             instantSpaceSwitcherEnabled: Bool,
             mouseActionsEnabled: Bool,
             reverseMouseScrollEnabled: Bool,
+            sottoStatus: NoiseCancellingController.StatusSnapshot,
             indexedAppCount: Int,
             yomitanDictionaryCount: Int
         ) {
@@ -46,6 +48,7 @@ public final class SettingsViewController: NSViewController {
             self.instantSpaceSwitcherEnabled = instantSpaceSwitcherEnabled
             self.mouseActionsEnabled = mouseActionsEnabled
             self.reverseMouseScrollEnabled = reverseMouseScrollEnabled
+            self.sottoStatus = sottoStatus
             self.indexedAppCount = indexedAppCount
             self.yomitanDictionaryCount = yomitanDictionaryCount
         }
@@ -61,6 +64,10 @@ public final class SettingsViewController: NSViewController {
     private let onSetInstantSpaceSwitcherEnabled: (Bool) -> Void
     private let onSetMouseActionsEnabled: (Bool) -> Void
     private let onSetReverseMouseScrollEnabled: (Bool) -> Void
+    private let onSetSottoEnabled: (Bool) -> Void
+    private let onSelectSottoMic: (String) -> Void
+    private let onSetSottoStrength: (Int) -> Void
+    private let onInstallSottoDriver: () -> Void
     private let onRefreshApps: () -> Int
     private let onOpenYomitanDictionaries: () -> Void
     private let onSaveShortcut: (String, HotkeySpec) -> Void
@@ -91,6 +98,15 @@ public final class SettingsViewController: NSViewController {
     private let launchAtLoginSwitch = NSSwitch()
     private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "Start RaycastLike automatically when logging in.")
 
+    private let sottoEnableSwitch = NSSwitch()
+    private let sottoStatusSubtitle = NSTextField(wrappingLabelWithString: "")
+    private let sottoMicPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let sottoStrengthSlider = NSSlider(value: 90, minValue: 0, maxValue: 100, target: nil, action: nil)
+    private let sottoStrengthLabel = NSTextField(labelWithString: "90%")
+    private let sottoDriverBadge = NSTextField(labelWithString: "")
+    private let sottoDriverButton = NSButton(title: "Install Driver…", target: nil, action: nil)
+    private var displayedMicUIDs: [String] = []
+
     private let appsSubtitleLabel = NSTextField(labelWithString: "")
     private let yomitanSubtitleLabel = NSTextField(labelWithString: "")
     private var commandShortcutLabels: [String: NSTextField] = [:]
@@ -106,6 +122,10 @@ public final class SettingsViewController: NSViewController {
         onSetInstantSpaceSwitcherEnabled: @escaping (Bool) -> Void,
         onSetMouseActionsEnabled: @escaping (Bool) -> Void,
         onSetReverseMouseScrollEnabled: @escaping (Bool) -> Void,
+        onSetSottoEnabled: @escaping (Bool) -> Void,
+        onSelectSottoMic: @escaping (String) -> Void,
+        onSetSottoStrength: @escaping (Int) -> Void,
+        onInstallSottoDriver: @escaping () -> Void,
         onRefreshApps: @escaping () -> Int,
         onOpenYomitanDictionaries: @escaping () -> Void,
         onSaveShortcut: @escaping (String, HotkeySpec) -> Void,
@@ -123,6 +143,10 @@ public final class SettingsViewController: NSViewController {
         self.onSetInstantSpaceSwitcherEnabled = onSetInstantSpaceSwitcherEnabled
         self.onSetMouseActionsEnabled = onSetMouseActionsEnabled
         self.onSetReverseMouseScrollEnabled = onSetReverseMouseScrollEnabled
+        self.onSetSottoEnabled = onSetSottoEnabled
+        self.onSelectSottoMic = onSelectSottoMic
+        self.onSetSottoStrength = onSetSottoStrength
+        self.onInstallSottoDriver = onInstallSottoDriver
         self.onRefreshApps = onRefreshApps
         self.onOpenYomitanDictionaries = onOpenYomitanDictionaries
         self.onSaveShortcut = onSaveShortcut
@@ -169,6 +193,43 @@ public final class SettingsViewController: NSViewController {
 
         let loginEnabled = (SMAppService.mainApp.status == .enabled)
         launchAtLoginSwitch.state = loginEnabled ? .on : .off
+
+        let sotto = snap.sottoStatus
+        sottoEnableSwitch.state = sotto.isEnabled ? .on : .off
+        sottoEnableSwitch.isEnabled = sotto.dylibAvailable && sotto.bridgeReady
+        sottoStatusSubtitle.stringValue = sotto.statusMessage
+        sottoStatusSubtitle.textColor = (sotto.isRunning) ? .systemGreen : .secondaryLabelColor
+
+        sottoStrengthSlider.integerValue = sotto.strength
+        sottoStrengthLabel.stringValue = "\(sotto.strength)%"
+
+        let newUIDs = sotto.availableMics.map(\.uid)
+        if newUIDs != displayedMicUIDs {
+            displayedMicUIDs = newUIDs
+            sottoMicPopup.removeAllItems()
+            if sotto.availableMics.isEmpty {
+                sottoMicPopup.addItem(withTitle: "No Physical Microphones")
+                sottoMicPopup.isEnabled = false
+            } else {
+                for mic in sotto.availableMics {
+                    sottoMicPopup.addItem(withTitle: mic.name)
+                }
+                sottoMicPopup.isEnabled = true
+            }
+        }
+        if let idx = displayedMicUIDs.firstIndex(of: sotto.selectedMicUID) {
+            sottoMicPopup.selectItem(at: idx)
+        }
+
+        if sotto.driverInstalled {
+            sottoDriverBadge.stringValue = sotto.bridgeReady ? "● Ready" : "● Installed"
+            sottoDriverBadge.textColor = sotto.bridgeReady ? .systemGreen : .systemOrange
+            sottoDriverButton.title = "Reinstall Driver…"
+        } else {
+            sottoDriverBadge.stringValue = "● Not Installed"
+            sottoDriverBadge.textColor = .systemOrange
+            sottoDriverButton.title = "Install Driver…"
+        }
 
         appsSubtitleLabel.stringValue = "\(snap.indexedAppCount) applications indexed"
         yomitanSubtitleLabel.stringValue = "\(snap.yomitanDictionaryCount) Yomitan dictionaries installed"
@@ -403,7 +464,68 @@ public final class SettingsViewController: NSViewController {
         ])
         addCardToStack(featuresCard)
 
-        // 3. Built-in Shortcuts Section
+        // 3. Noise-Cancelling Microphone (Sotto / DeepFilterNet3)
+        addSectionTitle("Noise-Cancelling Microphone (Sotto)")
+        sottoEnableSwitch.target = self
+        sottoEnableSwitch.action = #selector(sottoEnableToggled(_:))
+        sottoMicPopup.target = self
+        sottoMicPopup.action = #selector(sottoMicSelected(_:))
+        sottoMicPopup.controlSize = .small
+        sottoStrengthSlider.target = self
+        sottoStrengthSlider.action = #selector(sottoStrengthChanged(_:))
+        sottoStrengthSlider.controlSize = .small
+        sottoStrengthSlider.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        sottoStrengthLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        sottoStrengthLabel.alignment = .right
+        sottoStrengthLabel.widthAnchor.constraint(equalToConstant: 38).isActive = true
+
+        let strengthControls = NSStackView(views: [sottoStrengthSlider, sottoStrengthLabel])
+        strengthControls.orientation = .horizontal
+        strengthControls.spacing = 6
+        strengthControls.alignment = .centerY
+
+        sottoDriverBadge.font = .systemFont(ofSize: 11, weight: .semibold)
+        sottoDriverBadge.setContentHuggingPriority(.required, for: .horizontal)
+        let driverTitle = NSTextField(labelWithString: "SottoAudio HAL Driver")
+        driverTitle.font = .systemFont(ofSize: 13.5, weight: .medium)
+        let driverTitleRow = NSStackView(views: [driverTitle, sottoDriverBadge])
+        driverTitleRow.orientation = .horizontal
+        driverTitleRow.spacing = 8
+        driverTitleRow.alignment = .firstBaseline
+        let driverSub = NSTextField(wrappingLabelWithString: "Installs the virtual \"Sotto Microphone\" system-wide to /Library/Audio/Plug-Ins/HAL.")
+        driverSub.font = .systemFont(ofSize: 11.5)
+        driverSub.textColor = .secondaryLabelColor
+        let driverLeft = NSStackView(views: [driverTitleRow, driverSub])
+        driverLeft.orientation = .vertical
+        driverLeft.alignment = .leading
+        driverLeft.spacing = 3
+        sottoDriverButton.bezelStyle = .rounded
+        sottoDriverButton.controlSize = .small
+        sottoDriverButton.target = self
+        sottoDriverButton.action = #selector(installSottoDriverTapped)
+        sottoDriverButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let sottoCard = makeCard([
+            makeSwitchRow(
+                title: "Enable Noise-Cancelling Mic",
+                subtitleLabel: sottoStatusSubtitle,
+                toggle: sottoEnableSwitch
+            ),
+            makeControlRow(
+                title: "Input Microphone",
+                subtitle: "Physical microphone denoised locally with DeepFilterNet3.",
+                control: sottoMicPopup
+            ),
+            makeControlRow(
+                title: "Suppression Strength",
+                subtitle: "Higher removes more keyboard, fan, and room noise (default 90%).",
+                control: strengthControls
+            ),
+            wrapRow(left: driverLeft, right: sottoDriverButton),
+        ])
+        addCardToStack(sottoCard)
+
+        // 4. Built-in Shortcuts Section
         addSectionTitle("Built-in Shortcuts")
         var commandRows: [NSView] = []
         for (index, command) in LauncherCommand.all.enumerated() {
@@ -589,6 +711,23 @@ public final class SettingsViewController: NSViewController {
         return wrapRow(left: textStack, right: button)
     }
 
+    private func makeControlRow(title: String, subtitle: String, control: NSView) -> NSView {
+        let subLabel = NSTextField(wrappingLabelWithString: subtitle)
+        subLabel.font = .systemFont(ofSize: 11.5)
+        subLabel.textColor = .secondaryLabelColor
+
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+
+        let textStack = NSStackView(views: [titleLabel, subLabel])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 2
+
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        return wrapRow(left: textStack, right: control)
+    }
+
     private func wrapRow(left: NSView, right: NSView) -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
@@ -664,6 +803,29 @@ public final class SettingsViewController: NSViewController {
 
     @objc private func reverseMouseScrollToggled(_ sender: NSSwitch) {
         onSetReverseMouseScrollEnabled(sender.state == .on)
+        refreshState()
+    }
+
+    @objc private func sottoEnableToggled(_ sender: NSSwitch) {
+        onSetSottoEnabled(sender.state == .on)
+        refreshState()
+    }
+
+    @objc private func sottoMicSelected(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0, idx < displayedMicUIDs.count else { return }
+        onSelectSottoMic(displayedMicUIDs[idx])
+        refreshState()
+    }
+
+    @objc private func sottoStrengthChanged(_ sender: NSSlider) {
+        let val = sender.integerValue
+        sottoStrengthLabel.stringValue = "\(val)%"
+        onSetSottoStrength(val)
+    }
+
+    @objc private func installSottoDriverTapped() {
+        onInstallSottoDriver()
         refreshState()
     }
 

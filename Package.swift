@@ -12,7 +12,16 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "RaycastLikeAudioRT",
+            path: "Sources/RaycastLikeAudioRT",
+            linkerSettings: [
+                .linkedFramework("AudioToolbox"),
+                .linkedFramework("CoreAudio")
+            ]
+        ),
+        .target(
             name: "RaycastLikeCore",
+            dependencies: ["RaycastLikeAudioRT"],
             path: "Sources/RaycastLikeCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
@@ -23,6 +32,8 @@ let package = Package(
                 .linkedFramework("IOKit"),
                 .linkedFramework("AVKit"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("AudioToolbox"),
                 .linkedFramework("QuickLookThumbnailing"),
                 .linkedFramework("Vision")
             ]
@@ -34,7 +45,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RaycastLikeTests",
-            dependencies: ["RaycastLikeCore"],
+            dependencies: ["RaycastLikeCore", "RaycastLikeAudioRT"],
             path: "Tests/RaycastLikeTests"
         )
     ]
