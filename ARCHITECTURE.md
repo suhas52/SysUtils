@@ -13,7 +13,7 @@
 | **Launcher** | `Launcher/AppIndexer.swift` | Scans `/Applications`, `~/Applications`, `/System/Applications`, `/System/Applications/Utilities`, and `/System/Cryptexes/App/System/Applications`; watches directories via `DispatchSource`; caches `NSImage` icons. |
 | **Search** | `Search/FuzzyMatcher.swift`, `Search/FrecencyScorer.swift`, `Search/SearchResult.swift`, `Search/SearchEngine.swift` | Unified fuzzy matching, frecency/affinity scoring, and ranking for both app/calculator queries and clipboard history. |
 | **Evaluator** | `Evaluator/MathParser.swift`, `Evaluator/UnitRegistry.swift`, `Evaluator/CurrencyService.swift`, `Evaluator/ExpressionEvaluator.swift` | Recursive-descent math parser, Foundation `Measurement` unit registry, SQLite-cached currency converter, and single `evaluate(_:)` entry point. |
-| **UI** | `UI/LauncherPanel.swift`, `UI/LauncherViewController.swift`, `UI/ResultCellView.swift`, `UI/LauncherAction.swift`, `UI/ActionsMenuOverlay.swift`, `UI/ShortcutRecorderOverlay.swift`, `UI/ClipboardPreviewOverlay.swift`, `UI/MenuBarController.swift` | Borderless `NSPanel` supporting `.launcher` (`⌘Space`) and `.clipboard` (`⌥V`) modes, `⌘K` Actions menu, shortcut recorder, and `⌘Y` image/video/text/file preview overlay. |
+| **UI** | `UI/LauncherPanel.swift`, `UI/LauncherViewController.swift`, `UI/ResultCellView.swift`, `UI/LauncherAction.swift`, `UI/ActionsMenuOverlay.swift`, `UI/ShortcutRecorderOverlay.swift`, `UI/ClipboardPreviewPanel.swift`, `UI/MenuBarController.swift` | Fixed-size borderless `LauncherPanel` supporting `.launcher` (`⌘Space`) and `.clipboard` (`⌥V`) modes, `⌘K` Actions menu, shortcut recorder, and separate form-fitting `ClipboardPreviewPanel` (`⌘Y`). |
 
 ## Key Invariants (Preventing Duplication & Bugs)
 

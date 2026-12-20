@@ -23,6 +23,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     private let onCopyText: (String, String) -> Void
     private let onTogglePinClipboardEntry: (ClipboardEntry) -> Void
     private let onDeleteClipboardEntry: (ClipboardEntry) -> Void
+    private let onPreviewClipboardEntry: (ClipboardEntry) -> Void
     private let onShareClipboardEntry: (ClipboardEntry, NSView) -> Void
     private let onRecordingStateChanged: (Bool) -> Void
 
@@ -45,7 +46,6 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
 
     private let actionsMenuOverlay = ActionsMenuOverlay()
     private let shortcutRecorderOverlay = ShortcutRecorderOverlay()
-    private let clipboardPreviewOverlay = ClipboardPreviewOverlay()
 
     public private(set) var mode: LauncherMode = .launcher
     private var results: [SearchResult] = []
@@ -63,6 +63,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         onCopyText: @escaping (String, String) -> Void,
         onTogglePinClipboardEntry: @escaping (ClipboardEntry) -> Void,
         onDeleteClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        onPreviewClipboardEntry: @escaping (ClipboardEntry) -> Void,
         onShareClipboardEntry: @escaping (ClipboardEntry, NSView) -> Void,
         onRecordingStateChanged: @escaping (Bool) -> Void,
         onDismissRequested: @escaping () -> Void,
@@ -78,6 +79,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         self.onCopyText = onCopyText
         self.onTogglePinClipboardEntry = onTogglePinClipboardEntry
         self.onDeleteClipboardEntry = onDeleteClipboardEntry
+        self.onPreviewClipboardEntry = onPreviewClipboardEntry
         self.onShareClipboardEntry = onShareClipboardEntry
         self.onRecordingStateChanged = onRecordingStateChanged
         self.onDismissRequested = onDismissRequested
@@ -110,10 +112,9 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         focusSearchInput()
     }
 
-    /// Closes any open `Cmd + K` actions menu, preview overlay, or shortcut recorder.
+    /// Closes any open `Cmd + K` actions menu or shortcut recorder.
     public func dismissTransientOverlays() {
         actionsMenuOverlay.dismiss(notify: false)
-        clipboardPreviewOverlay.dismiss(notify: false)
         if !shortcutRecorderOverlay.isHidden {
             shortcutRecorderOverlay.dismiss()
         }
@@ -131,14 +132,6 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             modifiers: HotkeyModifiers(nsFlags: event.modifierFlags)
         )
 
-        if !clipboardPreviewOverlay.isHidden {
-            if pressed == HotkeySpec.togglePreview || (event.keyCode == UInt16(kVK_Escape) && pressed.modifiers.isEmpty) {
-                clipboardPreviewOverlay.dismiss(notify: true)
-                return true
-            }
-            return false
-        }
-
         if pressed == HotkeySpec.openActionsMenu {
             toggleActionsMenu()
             return true
@@ -146,7 +139,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
 
         if mode == .clipboard {
             if pressed == HotkeySpec.togglePreview {
-                togglePreviewForSelectedClipboardEntry()
+                previewSelectedClipboardEntry()
                 return true
             }
             if pressed == HotkeySpec.togglePin, case .clipboard(let entry, _) = selectedResult() {
@@ -379,7 +372,6 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         visualEffectView.addSubview(footerView)
         visualEffectView.addSubview(actionsMenuOverlay)
         visualEffectView.addSubview(shortcutRecorderOverlay)
-        visualEffectView.addSubview(clipboardPreviewOverlay)
 
         NSLayoutConstraint.activate([
             searchContainer.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
@@ -448,12 +440,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             shortcutRecorderOverlay.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
             shortcutRecorderOverlay.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
             shortcutRecorderOverlay.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
-            shortcutRecorderOverlay.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor),
-
-            clipboardPreviewOverlay.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
-            clipboardPreviewOverlay.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
-            clipboardPreviewOverlay.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
-            clipboardPreviewOverlay.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor)
+            shortcutRecorderOverlay.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor)
         ])
     }
 
@@ -616,31 +603,14 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         )
     }
 
-    private func togglePreviewForSelectedClipboardEntry() {
-        if !clipboardPreviewOverlay.isHidden {
-            clipboardPreviewOverlay.dismiss(notify: true)
-            return
-        }
+    private func previewSelectedClipboardEntry() {
         guard case .clipboard(let entry, _) = selectedResult() else { return }
         presentPreview(for: entry)
     }
 
     private func presentPreview(for entry: ClipboardEntry) {
         actionsMenuOverlay.dismiss(notify: false)
-        clipboardPreviewOverlay.present(
-            entry: entry,
-            mediaDirectory: clipboardMediaDirectory,
-            onPaste: { [weak self] targetEntry in
-                guard let self else { return }
-                self.onActivateResult(
-                    .clipboard(entry: targetEntry, matchedIndices: []),
-                    self.searchField.stringValue
-                )
-            },
-            onDismiss: { [weak self] in
-                self?.focusSearchInput()
-            }
-        )
+        onPreviewClipboardEntry(entry)
     }
 
     private func shareAnchorView() -> NSView {
@@ -699,11 +669,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             activateSelectedRow()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            if !clipboardPreviewOverlay.isHidden {
-                clipboardPreviewOverlay.dismiss(notify: true)
-            } else {
-                onDismissRequested()
-            }
+            onDismissRequested()
             return true
         default:
             return false

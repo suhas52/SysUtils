@@ -373,22 +373,33 @@ struct ClipboardHistoryTests {
         #expect(deletedMedia == "img2.png")
     }
 
-    @Test("Scales high-resolution previews down while preserving aspect ratio and without upscaling small images")
+    @Test("Scales high-resolution previews down while preserving aspect ratio and form-fits window")
     func aspectFitPreviewBounds() {
         let maxBox = NSSize(width: 580, height: 315)
 
         // 4K 16:9 image scales down to fit height (315) -> 560x315
-        let landscape = ClipboardPreviewOverlay.aspectFitSize(for: NSSize(width: 3840, height: 2160), maxSize: maxBox)
+        let landscape = ClipboardPreviewPanel.aspectFitSize(for: NSSize(width: 3840, height: 2160), maxSize: maxBox)
         #expect(landscape.width == 560)
         #expect(landscape.height == 315)
 
         // Tall 1:4 image scales down to fit height (315) -> 78x315
-        let portrait = ClipboardPreviewOverlay.aspectFitSize(for: NSSize(width: 1000, height: 4000), maxSize: maxBox)
+        let portrait = ClipboardPreviewPanel.aspectFitSize(for: NSSize(width: 1000, height: 4000), maxSize: maxBox)
         #expect(portrait.width == 78)
         #expect(portrait.height == 315)
 
         // Small image is not upscaled
-        let small = ClipboardPreviewOverlay.aspectFitSize(for: NSSize(width: 120, height: 90), maxSize: maxBox)
+        let small = ClipboardPreviewPanel.aspectFitSize(for: NSSize(width: 120, height: 90), maxSize: maxBox)
         #expect(small == NSSize(width: 120, height: 90))
+
+        // 1440x1440 square image on a 1728x1080 screen gets a large square-fitting window
+        let screenFrame = NSRect(x: 0, y: 0, width: 1728, height: 1080)
+        let squareWindow = ClipboardPreviewPanel.mediaWindowSize(
+            forContentSize: NSSize(width: 1440, height: 1440),
+            visibleScreenFrame: screenFrame
+        )
+        let innerWidth = squareWindow.width - ClipboardPreviewPanel.chromeWidthPadding
+        let innerHeight = squareWindow.height - ClipboardPreviewPanel.chromeHeight
+        #expect(innerWidth == innerHeight)
+        #expect(innerWidth > 700)
     }
 }

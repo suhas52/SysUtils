@@ -285,7 +285,7 @@ final class ResultCellView: NSTableCellView {
             return nil
         }
         let boxSize = NSSize(width: 28, height: 28)
-        let fit = ClipboardPreviewOverlay.aspectFitSize(for: full.size, maxSize: boxSize)
+        let fit = ClipboardPreviewPanel.aspectFitSize(for: full.size, maxSize: boxSize)
         let thumb = NSImage(size: boxSize, flipped: false) { _ in
             let drawRect = NSRect(
                 x: (boxSize.width - fit.width) / 2.0,

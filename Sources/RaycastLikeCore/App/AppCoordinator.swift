@@ -13,6 +13,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var clipboardMediaDirectory: URL!
 
     private var panel: LauncherPanel!
+    private var previewPanel: ClipboardPreviewPanel!
     private var viewController: LauncherViewController!
     private var hotkeyMonitor: GlobalHotkeyMonitor!
     private var hyperKeyRemapper: HyperKeyRemapper!
@@ -111,8 +112,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     // MARK: - Setup
 
     private func setupPanel() {
-        let initialRect = NSRect(x: 0, y: 0, width: 680, height: 470)
-        panel = LauncherPanel(contentRect: initialRect)
+        panel = LauncherPanel()
+        previewPanel = ClipboardPreviewPanel()
 
         viewController = LauncherViewController(
             searchEngine: searchEngine,
@@ -142,6 +143,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onDeleteClipboardEntry: { [weak self] entry in
                 self?.deleteClipboardEntry(entry)
             },
+            onPreviewClipboardEntry: { [weak self] entry in
+                self?.togglePreviewClipboardEntry(entry)
+            },
             onShareClipboardEntry: { [weak self] entry, anchorView in
                 self?.shareClipboardEntry(entry, relativeTo: anchorView)
             },
@@ -161,8 +165,25 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             self?.viewController.handleKeyEquivalent(event) ?? false
         }
         panel.onResignKey = { [weak self] in
-            guard let self, !self.suppressAutoHide else { return }
-            self.hidePanel(restorePreviousApp: false)
+            guard let self else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.suppressAutoHide else { return }
+                if !self.panel.isKeyWindow && !self.previewPanel.isKeyWindow {
+                    self.hidePanel(restorePreviousApp: false)
+                }
+            }
+        }
+        previewPanel.onResignKeyToExternalApp = { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.suppressAutoHide else { return }
+                if self.panel.isKeyWindow {
+                    self.previewPanel.dismiss(notify: false)
+                    self.viewController.focusSearchInput()
+                } else if !self.previewPanel.isKeyWindow {
+                    self.hidePanel(restorePreviousApp: false)
+                }
+            }
         }
     }
 
@@ -238,6 +259,8 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     }
 
     public func showPanel(mode: LauncherMode = .launcher) {
+        previewPanel.dismiss(notify: false)
+
         if let front = NSWorkspace.shared.frontmostApplication,
            front.bundleIdentifier != Bundle.main.bundleIdentifier {
             previousFrontmostApp = front
@@ -258,6 +281,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     }
 
     public func hidePanel(restorePreviousApp: Bool) {
+        previewPanel.dismiss(notify: false)
         guard panel.isVisible else { return }
         viewController.dismissTransientOverlays()
         panel.orderOut(nil)
@@ -265,6 +289,33 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             previous.activate()
         }
         previousFrontmostApp = nil
+    }
+
+    private func togglePreviewClipboardEntry(_ entry: ClipboardEntry) {
+        if previewPanel.isVisible {
+            previewPanel.dismiss(notify: true)
+            return
+        }
+
+        suppressAutoHide = true
+        let activeScreen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        previewPanel.present(
+            entry: entry,
+            mediaDirectory: clipboardMediaDirectory,
+            onScreen: activeScreen,
+            onPaste: { [weak self] targetEntry in
+                self?.pasteClipboardEntry(targetEntry)
+            },
+            onDismissed: { [weak self] in
+                guard let self, self.panel.isVisible else { return }
+                NSApp.activate(ignoringOtherApps: true)
+                self.panel.makeKeyAndOrderFront(nil)
+                self.viewController.focusSearchInput()
+            }
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.suppressAutoHide = false
+        }
     }
 
     private func positionPanelOnActiveScreen() {
