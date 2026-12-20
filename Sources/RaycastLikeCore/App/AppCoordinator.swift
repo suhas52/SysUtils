@@ -26,6 +26,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var hyperKeyRemapper: HyperKeyRemapper!
     private var windowSwitcherController: WindowSwitcherController!
     private var middleClickController: MiddleClickController!
+    private var instantSpaceSwitcherController: InstantSpaceSwitcherController!
     private var menuBarController: MenuBarController!
 
     private var previousFrontmostApp: NSRunningApplication?
@@ -37,6 +38,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private static let hyperKeyPreferenceKey = "hyperKeyEnabled"
     private static let windowSwitcherPreferenceKey = "windowSwitcherEnabled"
     private static let middleClickPreferenceKey = "middleClickEnabled"
+    private static let instantSpaceSwitcherPreferenceKey = "instantSpaceSwitcherEnabled"
     private var isHyperKeyEnabled: Bool {
         get {
             if UserDefaults.standard.object(forKey: Self.hyperKeyPreferenceKey) == nil {
@@ -70,6 +72,18 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         }
         set {
             UserDefaults.standard.set(newValue, forKey: Self.middleClickPreferenceKey)
+        }
+    }
+
+    private var isInstantSpaceSwitcherEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: Self.instantSpaceSwitcherPreferenceKey) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: Self.instantSpaceSwitcherPreferenceKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.instantSpaceSwitcherPreferenceKey)
         }
     }
 
@@ -112,6 +126,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             self?.hotkeyMonitor?.clearWindowSwitcherSession()
         }
         middleClickController = MiddleClickController()
+        instantSpaceSwitcherController = InstantSpaceSwitcherController()
 
         do {
             yomitanDatabase = try YomitanDatabase()
@@ -275,6 +290,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                         hyperKeyEnabled: false,
                         windowSwitcherEnabled: false,
                         middleClickEnabled: false,
+                        instantSpaceSwitcherEnabled: false,
                         indexedAppCount: 0,
                         yomitanDictionaryCount: 0
                     )
@@ -285,6 +301,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                     hyperKeyEnabled: self.isHyperKeyEnabled,
                     windowSwitcherEnabled: self.isWindowSwitcherEnabled,
                     middleClickEnabled: self.isMiddleClickEnabled,
+                    instantSpaceSwitcherEnabled: self.isInstantSpaceSwitcherEnabled,
                     indexedAppCount: self.appIndexer.currentApps().count,
                     yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
                 )
@@ -306,6 +323,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             },
             onSetMiddleClickEnabled: { [weak self] enabled in
                 self?.setMiddleClickEnabled(enabled)
+            },
+            onSetInstantSpaceSwitcherEnabled: { [weak self] enabled in
+                self?.setInstantSpaceSwitcherEnabled(enabled)
             },
             onRefreshApps: { [weak self] in
                 guard let self else { return 0 }
@@ -376,6 +396,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onWindowSwitcherCancel: { [weak self] in
                 self?.windowSwitcherController.cancel()
             },
+            onInstantSpaceAction: { [weak self] action in
+                self?.instantSpaceSwitcherController.perform(action)
+            },
             onPermissionChanged: { [weak self] granted in
                 guard let self else { return }
                 self.viewController.setAccessibilityGranted(granted)
@@ -386,6 +409,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         )
         hotkeyMonitor.setHyperKeyEnabled(isHyperKeyEnabled)
         hotkeyMonitor.setWindowSwitcherEnabled(isWindowSwitcherEnabled)
+        hotkeyMonitor.setInstantSpaceSwitcherEnabled(isInstantSpaceSwitcherEnabled)
         hotkeyMonitor.start(promptIfNeeded: true)
     }
 
@@ -425,6 +449,11 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         } else {
             middleClickController.stop()
         }
+    }
+
+    private func setInstantSpaceSwitcherEnabled(_ enabled: Bool) {
+        isInstantSpaceSwitcherEnabled = enabled
+        hotkeyMonitor.setInstantSpaceSwitcherEnabled(enabled)
     }
 
     // MARK: - Panel Presentation

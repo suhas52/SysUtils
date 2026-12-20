@@ -20,6 +20,7 @@ public final class SettingsViewController: NSViewController {
         public let hyperKeyEnabled: Bool
         public let windowSwitcherEnabled: Bool
         public let middleClickEnabled: Bool
+        public let instantSpaceSwitcherEnabled: Bool
         public let indexedAppCount: Int
         public let yomitanDictionaryCount: Int
 
@@ -29,6 +30,7 @@ public final class SettingsViewController: NSViewController {
             hyperKeyEnabled: Bool,
             windowSwitcherEnabled: Bool,
             middleClickEnabled: Bool,
+            instantSpaceSwitcherEnabled: Bool,
             indexedAppCount: Int,
             yomitanDictionaryCount: Int
         ) {
@@ -37,6 +39,7 @@ public final class SettingsViewController: NSViewController {
             self.hyperKeyEnabled = hyperKeyEnabled
             self.windowSwitcherEnabled = windowSwitcherEnabled
             self.middleClickEnabled = middleClickEnabled
+            self.instantSpaceSwitcherEnabled = instantSpaceSwitcherEnabled
             self.indexedAppCount = indexedAppCount
             self.yomitanDictionaryCount = yomitanDictionaryCount
         }
@@ -49,6 +52,7 @@ public final class SettingsViewController: NSViewController {
     private let onSetHyperKeyEnabled: (Bool) -> Void
     private let onSetWindowSwitcherEnabled: (Bool) -> Void
     private let onSetMiddleClickEnabled: (Bool) -> Void
+    private let onSetInstantSpaceSwitcherEnabled: (Bool) -> Void
     private let onRefreshApps: () -> Int
     private let onOpenYomitanDictionaries: () -> Void
     private let onSaveShortcut: (String, HotkeySpec) -> Void
@@ -73,6 +77,7 @@ public final class SettingsViewController: NSViewController {
     private let hyperKeySwitch = NSSwitch()
     private let windowSwitcherSwitch = NSSwitch()
     private let middleClickSwitch = NSSwitch()
+    private let instantSpaceSwitcherSwitch = NSSwitch()
     private let launchAtLoginSwitch = NSSwitch()
     private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "Start RaycastLike automatically when logging in.")
 
@@ -88,6 +93,7 @@ public final class SettingsViewController: NSViewController {
         onSetHyperKeyEnabled: @escaping (Bool) -> Void,
         onSetWindowSwitcherEnabled: @escaping (Bool) -> Void,
         onSetMiddleClickEnabled: @escaping (Bool) -> Void,
+        onSetInstantSpaceSwitcherEnabled: @escaping (Bool) -> Void,
         onRefreshApps: @escaping () -> Int,
         onOpenYomitanDictionaries: @escaping () -> Void,
         onSaveShortcut: @escaping (String, HotkeySpec) -> Void,
@@ -102,6 +108,7 @@ public final class SettingsViewController: NSViewController {
         self.onSetHyperKeyEnabled = onSetHyperKeyEnabled
         self.onSetWindowSwitcherEnabled = onSetWindowSwitcherEnabled
         self.onSetMiddleClickEnabled = onSetMiddleClickEnabled
+        self.onSetInstantSpaceSwitcherEnabled = onSetInstantSpaceSwitcherEnabled
         self.onRefreshApps = onRefreshApps
         self.onOpenYomitanDictionaries = onOpenYomitanDictionaries
         self.onSaveShortcut = onSaveShortcut
@@ -142,6 +149,7 @@ public final class SettingsViewController: NSViewController {
         hyperKeySwitch.isEnabled = snap.accessibilityGranted
         windowSwitcherSwitch.state = snap.windowSwitcherEnabled ? .on : .off
         middleClickSwitch.state = snap.middleClickEnabled ? .on : .off
+        instantSpaceSwitcherSwitch.state = snap.instantSpaceSwitcherEnabled ? .on : .off
 
         let loginEnabled = (SMAppService.mainApp.status == .enabled)
         launchAtLoginSwitch.state = loginEnabled ? .on : .off
@@ -331,6 +339,8 @@ public final class SettingsViewController: NSViewController {
         windowSwitcherSwitch.action = #selector(windowSwitcherSwitchToggled(_:))
         middleClickSwitch.target = self
         middleClickSwitch.action = #selector(middleClickSwitchToggled(_:))
+        instantSpaceSwitcherSwitch.target = self
+        instantSpaceSwitcherSwitch.action = #selector(instantSpaceSwitcherToggled(_:))
         launchAtLoginSwitch.target = self
         launchAtLoginSwitch.action = #selector(launchAtLoginSwitchToggled(_:))
 
@@ -344,6 +354,11 @@ public final class SettingsViewController: NSViewController {
                 title: "Window Switcher (⌘Tab)",
                 subtitle: "Replaces system ⌘Tab with a Space-scoped per-window icon & title switcher.",
                 toggle: windowSwitcherSwitch
+            ),
+            makeSwitchRow(
+                title: "Instant Space Switcher (⌃⌥⌘ + J/K, 1–0)",
+                subtitle: "Switches Spaces instantly without animation (Hyper + J/K next/prev, 1–0 jump).",
+                toggle: instantSpaceSwitcherSwitch
             ),
             makeSwitchRow(
                 title: "Three-Finger Tap Middle Click",
@@ -604,6 +619,11 @@ public final class SettingsViewController: NSViewController {
 
     @objc private func middleClickSwitchToggled(_ sender: NSSwitch) {
         onSetMiddleClickEnabled(sender.state == .on)
+        refreshState()
+    }
+
+    @objc private func instantSpaceSwitcherToggled(_ sender: NSSwitch) {
+        onSetInstantSpaceSwitcherEnabled(sender.state == .on)
         refreshState()
     }
 

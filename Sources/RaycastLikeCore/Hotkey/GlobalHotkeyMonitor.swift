@@ -20,6 +20,7 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
     private let onWindowSwitcherArrow: (@MainActor @Sendable (Bool) -> Void)?
     private let onWindowSwitcherCommit: (@MainActor @Sendable () -> Void)?
     private let onWindowSwitcherCancel: (@MainActor @Sendable () -> Void)?
+    private let onInstantSpaceAction: (@MainActor @Sendable (InstantSpaceAction) -> Void)?
     private let onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)?
 
     private let stateLock = NSLock()
@@ -27,6 +28,7 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
     private var hyperProcessor = HyperKeyProcessor(isEnabled: true)
     private var recordingSuspended = false
     private var windowSwitcherEnabled = true
+    private var instantSpaceSwitcherEnabled = true
     private var windowSwitcherActive = false
     private var swallowedKeyUpCodes = Set<UInt16>()
 
@@ -42,6 +44,7 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
         onWindowSwitcherArrow: (@MainActor @Sendable (Bool) -> Void)? = nil,
         onWindowSwitcherCommit: (@MainActor @Sendable () -> Void)? = nil,
         onWindowSwitcherCancel: (@MainActor @Sendable () -> Void)? = nil,
+        onInstantSpaceAction: (@MainActor @Sendable (InstantSpaceAction) -> Void)? = nil,
         onPermissionChanged: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         self.onTrigger = onTrigger
@@ -50,7 +53,15 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
         self.onWindowSwitcherArrow = onWindowSwitcherArrow
         self.onWindowSwitcherCommit = onWindowSwitcherCommit
         self.onWindowSwitcherCancel = onWindowSwitcherCancel
+        self.onInstantSpaceAction = onInstantSpaceAction
         self.onPermissionChanged = onPermissionChanged
+    }
+
+    /// Enables or disables instant `Hyper + J/K/1..0` Space switching.
+    public func setInstantSpaceSwitcherEnabled(_ enabled: Bool) {
+        stateLock.lock()
+        instantSpaceSwitcherEnabled = enabled
+        stateLock.unlock()
     }
 
     /// Enables or disables `Cmd + Tab` window switcher interception.
@@ -351,8 +362,12 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
 
         stateLock.lock()
         let suspended = recordingSuspended
+        let spaceSwitchEnabled = instantSpaceSwitcherEnabled && !suspended
         let matchedAppKey = suspended ? nil : appShortcutsBySpec[pressedSpec]
-        if matchedAppKey != nil {
+        let matchedSpaceAction = (matchedAppKey == nil && spaceSwitchEnabled)
+            ? InstantSpaceAction.from(spec: pressedSpec)
+            : nil
+        if matchedAppKey != nil || matchedSpaceAction != nil {
             swallowedKeyUpCodes.insert(keyCode)
         }
         stateLock.unlock()
@@ -362,6 +377,17 @@ public final class GlobalHotkeyMonitor: @unchecked Sendable {
                 DispatchQueue.main.async {
                     Task { @MainActor in
                         handler(appKey)
+                    }
+                }
+            }
+            return nil
+        }
+
+        if let spaceAction = matchedSpaceAction {
+            if !isRepeat, let spaceHandler = onInstantSpaceAction {
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        spaceHandler(spaceAction)
                     }
                 }
             }

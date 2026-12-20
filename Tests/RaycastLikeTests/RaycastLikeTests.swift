@@ -836,3 +836,61 @@ struct SystemSettingsPaneTests {
         #expect(hasScreenRec)
     }
 }
+
+@Suite("InstantSpaceSwitcher")
+struct InstantSpaceSwitcherTests {
+    @Test("Matches Ctrl+Opt+Cmd (Hyper) + J/K and 1..0 hotkeys accurately")
+    func hotkeyMatching() {
+        let hyper: HotkeyModifiers = [.control, .option, .command]
+
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_J), modifiers: hyper)) == .next)
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_K), modifiers: hyper)) == .previous)
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_1), modifiers: hyper)) == .space(0))
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_5), modifiers: hyper)) == .space(4))
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_9), modifiers: hyper)) == .space(8))
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_0), modifiers: hyper)) == .space(9))
+
+        // Non-hyper modifiers (e.g. missing Option, or Shift included) must not match.
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_J), modifiers: [.command, .control])) == nil)
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_J), modifiers: [hyper, .shift])) == nil)
+        #expect(InstantSpaceAction.from(spec: HotkeySpec(keyCode: UInt16(kVK_ANSI_H), modifiers: hyper)) == nil)
+    }
+
+    @Test("Builds 68-byte and 96-byte raw IOHID payloads matching Apple Dock gesture queue format")
+    @MainActor
+    func iohidPayloadSerialization() {
+        let beganPayload = InstantSpaceSwitcherController.buildIOHIDPayload(
+            timestamp: 123456,
+            phase: 1,
+            motion: 1,
+            progress: -0.000016,
+            posX: 0.1,
+            posY: 0.0,
+            velX: 0.0,
+            velY: 0.0,
+            swipeMask: 0
+        )
+        #expect(beganPayload.count == 68)
+
+        let endedPayload = InstantSpaceSwitcherController.buildIOHIDPayload(
+            timestamp: 123999,
+            phase: 4,
+            motion: 1,
+            progress: -0.000016,
+            posX: 0.1,
+            posY: 0.0,
+            velX: -9999.0,
+            velY: 0.0,
+            swipeMask: 0
+        )
+        #expect(endedPayload.count == 96)
+    }
+
+    @Test("Fixed 16.16 conversion preserves small nonzero progress sign")
+    @MainActor
+    func fixed1616Conversion() {
+        #expect(InstantSpaceSwitcherController.doubleToFixed1616(0.000016) == 1)
+        #expect(InstantSpaceSwitcherController.doubleToFixed1616(-0.000016) == -1)
+        #expect(InstantSpaceSwitcherController.doubleToFixed1616(0.0) == 0)
+    }
+}

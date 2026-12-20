@@ -9,6 +9,12 @@ import Foundation
 /// strictly excluded. Gracefully returns `nil` if Apple changes private symbols in a future OS,
 /// allowing callers to fall back to public `.optionOnScreenOnly` CoreGraphics queries.
 final class SkyLightBridge: @unchecked Sendable {
+    struct SpaceDisplayInfo: Sendable, Equatable {
+        let displayID: String
+        let currentIndex: Int
+        let spaceCount: Int
+    }
+
     static let shared = SkyLightBridge()
 
     private typealias MainConnectionIDFn = @convention(c) () -> UInt32
@@ -85,6 +91,61 @@ final class SkyLightBridge: @unchecked Sendable {
             return []
         }
         return Set(cfSpaces.map(\.uint64Value))
+    }
+
+    /// Returns zero-based current space index and total space count for the display under the cursor.
+    @MainActor
+    func currentSpaceInfoForCursorDisplay() -> SpaceDisplayInfo? {
+        guard let cid = mainConnectionID?(),
+              let displaySpaces = copyManagedDisplaySpaces?(cid)?.takeRetainedValue() as? [[String: Any]],
+              !displaySpaces.isEmpty else {
+            return nil
+        }
+
+        let mouse = NSEvent.mouseLocation
+        let cursorScreen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let targetUUID = cursorScreen.flatMap { Self.displayUUIDString(for: $0) }
+
+        let targetDict: [String: Any] = {
+            if let targetUUID,
+               let matched = displaySpaces.first(where: {
+                   ($0["Display Identifier"] as? String)?.caseInsensitiveCompare(targetUUID) == .orderedSame
+               }) {
+                return matched
+            }
+            return displaySpaces[0]
+        }()
+
+        let displayID = (targetDict["Display Identifier"] as? String) ?? ""
+        guard let spaces = targetDict["Spaces"] as? [[String: Any]], !spaces.isEmpty else {
+            return nil
+        }
+
+        let currentDict = targetDict["Current Space"] as? [String: Any]
+        let displayActiveID = (currentDict?["id64"] as? NSNumber)?.uint64Value
+            ?? (currentDict?["ManagedSpaceID"] as? NSNumber)?.uint64Value
+            ?? getActiveSpace?(cid)
+
+        var currentIndex = 0
+        var total = 0
+        var found = false
+
+        for space in spaces {
+            guard let id64 = (space["id64"] as? NSNumber)?.uint64Value
+                ?? (space["ManagedSpaceID"] as? NSNumber)?.uint64Value else {
+                continue
+            }
+            if !found, let displayActiveID, id64 == displayActiveID {
+                currentIndex = total
+                found = true
+            }
+            total += 1
+        }
+
+        guard total > 0 else { return nil }
+        return SpaceDisplayInfo(displayID: displayID, currentIndex: currentIndex, spaceCount: total)
     }
 
     @MainActor
