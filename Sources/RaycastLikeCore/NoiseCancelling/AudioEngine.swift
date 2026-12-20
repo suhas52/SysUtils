@@ -6,8 +6,8 @@ import os
 import RaycastLikeAudioRT
 
 /// Captures the chosen physical microphone through `AVAudioEngine` (so macOS attaches
-/// Control Center's Mic Mode — including Apple **Voice Isolation**) and writes the
-/// processed mono 48 kHz stream into the hidden `"Sotto Bridge"` output device so
+/// Control Center's Mic Mode — including Apple **Voice Isolation**) via a lock-free
+/// `AVAudioSinkNode` and writes the mono 48 kHz stream into `"Sotto Bridge"` so
 /// `SottoAudio.driver` presents `"Sotto Microphone"`.
 ///
 /// Designed to run **strictly on-demand**: while no external application is actively
@@ -54,6 +54,7 @@ public final class AudioEngine: @unchecked Sendable {
     private var rsScratch: UnsafeMutableBufferPointer<Float>?
 
     private var avEngine: AVAudioEngine?
+    private var sinkNode: AVAudioSinkNode?
     private var bridgeID = AudioDeviceID(0)
     private var bridgeProc: AudioDeviceIOProcID?
     private let stateLock = NSLock()
@@ -114,31 +115,83 @@ public final class AudioEngine: @unchecked Sendable {
             throw EngineError.ioProcFailed(setDevStatus)
         }
 
-        let hwFormat = inputNode.outputFormat(forBus: 0)
-        let initialRate = hwFormat.sampleRate > 0 ? hwFormat.sampleRate : Self.inputFormat(micID).0
-        if initialRate != targetSampleRate {
-            resampler = rs_create(initialRate, targetSampleRate)
-            resamplerRate = initialRate
+        // Must read `inputFormat(forBus: 0)` AFTER updating `CurrentDevice`; `outputFormat(forBus: 0)`
+        // can still carry the system default aggregate rate and trigger -10868 (`kAudioUnitErr_FormatNotSupported`).
+        let hwFormat = inputNode.inputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
+            releaseResources()
+            throw EngineError.avEngineStartFailed("Invalid hardware format for device \(micUID)")
+        }
+
+        if hwFormat.sampleRate != targetSampleRate {
+            resampler = rs_create(hwFormat.sampleRate, targetSampleRate)
+            resamplerRate = hwFormat.sampleRate
         } else {
             resampler = nil
             resamplerRate = targetSampleRate
         }
 
         let ringBox = SendablePointer(value: rOut)
+        let rsBox = resampler.map(SendablePointer.init(value:))
         let monoBox = SendableFloatBuffer(buffer: mono)
-        let rsBox = SendableFloatBuffer(buffer: rsBuf)
-        let engineBox = UncheckedSendableRef(self)
+        let rsOutBox = SendableFloatBuffer(buffer: rsBuf)
+        let channels = Int(hwFormat.channelCount)
 
-        inputNode.installTap(onBus: 0, bufferSize: AVAudioFrameCount(hop), format: nil) { buffer, _ in
-            engineBox.value.handleTapBuffer(
-                buffer,
-                ring: ringBox.value,
-                mono: monoBox.buffer,
-                rsOut: rsBox.buffer
-            )
+        let sink = AVAudioSinkNode { _, frameCount, inputData -> OSStatus in
+            let frames = min(Int(frameCount), monoBox.buffer.count)
+            guard frames > 0, channels > 0 else { return noErr }
+
+            let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
+            guard !abl.isEmpty else { return noErr }
+
+            let monoPtr = monoBox.buffer.baseAddress!
+            if channels == 1 {
+                if let src = abl[0].mData?.assumingMemoryBound(to: Float.self) {
+                    monoPtr.update(from: src, count: frames)
+                }
+            } else if abl.count == 1 {
+                if let src = abl[0].mData?.assumingMemoryBound(to: Float.self) {
+                    for i in 0..<frames {
+                        var acc: Float = 0
+                        for c in 0..<channels {
+                            acc += src[i * channels + c]
+                        }
+                        monoPtr[i] = acc / Float(channels)
+                    }
+                }
+            } else {
+                let activeChannels = min(channels, abl.count)
+                for i in 0..<frames {
+                    var acc: Float = 0
+                    for c in 0..<activeChannels {
+                        if let ptr = abl[c].mData?.assumingMemoryBound(to: Float.self) {
+                            acc += ptr[i]
+                        }
+                    }
+                    monoPtr[i] = acc / Float(activeChannels)
+                }
+            }
+
+            if let rsBox {
+                let produced = rs_process(
+                    rsBox.value,
+                    monoPtr,
+                    UInt32(frames),
+                    rsOutBox.buffer.baseAddress,
+                    UInt32(rsOutBox.buffer.count)
+                )
+                _ = spsc_write(ringBox.value, rsOutBox.buffer.baseAddress, produced)
+            } else {
+                _ = spsc_write(ringBox.value, monoPtr, UInt32(frames))
+            }
+            return noErr
         }
 
+        engine.attach(sink)
+        engine.connect(inputNode, to: sink, format: hwFormat)
+
         avEngine = engine
+        sinkNode = sink
 
         do {
             try installBridgeProc()
@@ -166,9 +219,12 @@ public final class AudioEngine: @unchecked Sendable {
         runningFlag.withLock { $0 = false }
 
         if let engine = avEngine {
-            engine.inputNode.removeTap(onBus: 0)
             engine.stop()
+            if let sink = sinkNode {
+                engine.detach(sink)
+            }
             avEngine = nil
+            sinkNode = nil
         }
 
         if let proc = bridgeProc {
@@ -178,67 +234,6 @@ public final class AudioEngine: @unchecked Sendable {
         }
 
         releaseResources()
-    }
-
-    private func handleTapBuffer(
-        _ buffer: AVAudioPCMBuffer,
-        ring: OpaquePointer,
-        mono: UnsafeMutableBufferPointer<Float>,
-        rsOut: UnsafeMutableBufferPointer<Float>
-    ) {
-        let frames = min(Int(buffer.frameLength), mono.count)
-        let ch = Int(buffer.format.channelCount)
-        guard frames > 0, ch > 0, let channelData = buffer.floatChannelData else {
-            return
-        }
-
-        let monoPtr = mono.baseAddress!
-        if ch == 1 {
-            monoPtr.update(from: channelData[0], count: frames)
-        } else if buffer.format.isInterleaved {
-            let interleaved = channelData[0]
-            for i in 0..<frames {
-                var acc: Float = 0
-                for c in 0..<ch {
-                    acc += interleaved[i * ch + c]
-                }
-                monoPtr[i] = acc / Float(ch)
-            }
-        } else {
-            for i in 0..<frames {
-                var acc: Float = 0
-                for c in 0..<ch {
-                    acc += channelData[c][i]
-                }
-                monoPtr[i] = acc / Float(ch)
-            }
-        }
-
-        let sr = buffer.format.sampleRate
-        if sr != targetSampleRate {
-            let activeResampler: OpaquePointer? = stateLock.withLock {
-                if resampler == nil || resamplerRate != sr {
-                    if let existing = resampler {
-                        rs_destroy(existing)
-                    }
-                    resampler = rs_create(sr, targetSampleRate)
-                    resamplerRate = sr
-                }
-                return resampler
-            }
-            if let activeResampler {
-                let produced = rs_process(
-                    activeResampler,
-                    monoPtr,
-                    UInt32(frames),
-                    rsOut.baseAddress,
-                    UInt32(rsOut.count)
-                )
-                _ = spsc_write(ring, rsOut.baseAddress, produced)
-            }
-        } else {
-            _ = spsc_write(ring, monoPtr, UInt32(frames))
-        }
     }
 
     private func installBridgeProc() throws {
@@ -333,9 +328,4 @@ public final class AudioEngine: @unchecked Sendable {
         let st = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &running)
         return st == noErr && running != 0
     }
-}
-
-private struct UncheckedSendableRef<T: AnyObject>: @unchecked Sendable {
-    let value: T
-    init(_ value: T) { self.value = value }
 }
