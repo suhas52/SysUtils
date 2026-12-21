@@ -1,5 +1,5 @@
-#ifndef SOTTO_SPSC_RING_H
-#define SOTTO_SPSC_RING_H
+#ifndef SYSUTILS_SPSC_RING_H
+#define SYSUTILS_SPSC_RING_H
 
 #include <stdint.h>
 

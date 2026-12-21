@@ -1,6 +1,6 @@
 .build/
 build/
-Vendor/SottoDriver/build/
+Vendor/VirtualAudioDriver/build/
 .DS_Store
 *.xcodeproj
 DerivedData/

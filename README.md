@@ -37,21 +37,21 @@ A lightweight, pure-Swift macOS menu-bar utility combining an app launcher, eval
   - Pure-Swift Yomitan `.zip` (`v1`/`v3`) dictionary importer, SQLite store, verb/adjective deinflector, kana/romaji normalizer, OCR sentence segmentation, frequency tags, and CoreGraphics pitch accent diagrams.
   - OCR + Yomitan Lookup (`⌘⇧D`).
 
-- **On-Demand Voice Isolation Microphone (`SottoAudio.driver`)**
-  - Installs the virtual **"Sotto Microphone"** HAL driver into `/Library/Audio/Plug-Ins/HAL/SottoAudio.driver`.
-  - Routes your chosen physical microphone through `AVAudioEngine` so macOS Control Center attaches **Mic Mode → Voice Isolation**, then passes the cleaned audio into `"Sotto Microphone"`.
-  - Runs **strictly on-demand**: while no application is reading `"Sotto Microphone"`, audio capture stays off so no orange microphone indicator appears in the menu bar.
+- **On-Demand Voice Isolation Microphone (`SysUtilitiesAudio.driver`)**
+  - Installs the virtual **"SysUtilities Microphone"** HAL driver into `/Library/Audio/Plug-Ins/HAL/SysUtilitiesAudio.driver`.
+  - Routes your chosen physical microphone through `AVAudioEngine` so macOS Control Center attaches **Mic Mode → Voice Isolation**, then passes the cleaned audio into `"SysUtilities Microphone"`.
+  - Runs **strictly on-demand**: while no application is reading `"SysUtilities Microphone"`, audio capture stays off so no orange microphone indicator appears in the menu bar.
 
 ## Requirements
 
 - macOS 14.0+ (Apple Silicon / Universal)
 - Xcode / Swift 6 toolchain (`swift`)
-- `cmake` (for building `Vendor/SottoDriver`)
+- `cmake` (for building `Vendor/VirtualAudioDriver`)
 
 ## Building & Running
 
 ```bash
-# Build SottoAudio HAL driver + release app bundle (build/SysUtilities.app)
+# Build SysUtilitiesAudio HAL driver + release app bundle (build/SysUtilities.app)
 ./scripts/build-app.sh
 
 # Launch the packaged app
@@ -70,7 +70,7 @@ Open **Settings** from the menu-bar icon or press `⌘,` inside the launcher:
 
 1. **Accessibility** — needed for global shortcuts (`⌘Space`, `⌘Tab`), Hyper Key, Instant Space Switcher, and mouse actions.
 2. **Screen Recording** — needed for OCR (`⌘⇧T`, `⌘⇧D`) and window titles.
-3. **Microphone & Driver (optional)** — click **Install Driver…** under *Voice Isolation Mic (Sotto)* to install `SottoAudio.driver`, select **"Sotto Microphone"** as input in your call/recording app, and choose **Voice Isolation** for `SysUtilities` in macOS Control Center while active.
+3. **Microphone & Driver (optional)** — click **Install Driver…** under *Voice Isolation Mic* to install `SysUtilitiesAudio.driver`, select **"SysUtilities Microphone"** as input in your call/recording app, and choose **Voice Isolation** for `SysUtilities` in macOS Control Center while active.
 
 > Because `./scripts/build-app.sh` ad-hoc signs with bundle ID `com.suhas.SysUtilities`, permissions persist across local rebuilds.
 
@@ -80,4 +80,4 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries, invariants, and da
 
 ## Third-Party Attributions
 
-- `Vendor/SottoDriver` is adapted from [Sotto](https://github.com/naga-pavan12/sotto) (see `Vendor/SOTTO-LICENSE`) and uses [`libASPL`](https://github.com/gavv/libASPL).
+- `Vendor/VirtualAudioDriver` is adapted from [Sotto](https://github.com/naga-pavan12/sotto) (see `Vendor/SOTTO-LICENSE`) and uses [`libASPL`](https://github.com/gavv/libASPL).

@@ -118,7 +118,7 @@ public final class CoreAudioSystem: AudioSystem, @unchecked Sendable {
     }
 }
 
-/// Tracks physical input devices (excluding Sotto's own virtual devices) and emits
+/// Tracks physical input devices (excluding SysUtilities' virtual audio devices) and emits
 /// fallback rebuild requests when the active mic disappears or system devices change.
 public final class DeviceMonitor: @unchecked Sendable {
     private let system: AudioSystem
@@ -154,7 +154,7 @@ public final class DeviceMonitor: @unchecked Sendable {
     }
 
     private static func physicalOnly(_ devices: [MicDevice]) -> [MicDevice] {
-        devices.filter { !$0.uid.hasPrefix("Sotto") }
+        devices.filter { !$0.uid.hasPrefix("SysUtilities") && !$0.uid.hasPrefix("Sotto") }
     }
 
     private func handleChange() {

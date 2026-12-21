@@ -7,11 +7,11 @@ import SysUtilitiesAudioRT
 
 /// Captures the chosen physical microphone through `AVAudioEngine` (so macOS attaches
 /// Control Center's Mic Mode — including Apple **Voice Isolation**) via a lock-free
-/// `AVAudioSinkNode` and writes the mono 48 kHz stream into `"Sotto Bridge"` so
-/// `SottoAudio.driver` presents `"Sotto Microphone"`.
+/// `AVAudioSinkNode` and writes the mono 48 kHz stream into `"SysUtilities Bridge"` so
+/// `SysUtilitiesAudio.driver` presents `"SysUtilities Microphone"`.
 ///
 /// Designed to run **strictly on-demand**: while no external application is actively
-/// reading `"Sotto Microphone"`, `AudioEngine` remains stopped so macOS shows no
+/// reading `"SysUtilities Microphone"`, `AudioEngine` remains stopped so macOS shows no
 /// orange microphone indicator in the menu bar.
 public final class AudioEngine: @unchecked Sendable {
     public enum EngineError: Error, LocalizedError, Sendable {
@@ -44,8 +44,8 @@ public final class AudioEngine: @unchecked Sendable {
 
     private let hop = 480
     private let targetSampleRate = 48000.0
-    public static let bridgeUID = "SottoBridge"
-    public static let virtualMicUID = "SottoMicrophone"
+    public static let bridgeUID = "SysUtilitiesBridge"
+    public static let virtualMicUID = "SysUtilitiesMicrophone"
 
     private var ringOut: OpaquePointer?
     private var resampler: OpaquePointer?
@@ -67,7 +67,7 @@ public final class AudioEngine: @unchecked Sendable {
     }
 
     /// Starts forwarding from `micUID` through macOS's `AVAudioEngine` input pipeline
-    /// (enabling Control Center Mic Mode / Voice Isolation) into `SottoBridge`.
+    /// (enabling Control Center Mic Mode / Voice Isolation) into `SysUtilitiesBridge`.
     public func start(micUID: String) throws {
         stop()
 
@@ -213,7 +213,7 @@ public final class AudioEngine: @unchecked Sendable {
         runningFlag.withLock { $0 = true }
     }
 
-    /// Stops capture and tears down `AVAudioEngine` + `SottoBridge` output so no
+    /// Stops capture and tears down `AVAudioEngine` + `SysUtilitiesBridge` output so no
     /// microphone indicator remains active.
     public func stop() {
         runningFlag.withLock { $0 = false }
@@ -315,7 +315,7 @@ public final class AudioEngine: @unchecked Sendable {
         return (48000.0, 1)
     }
 
-    /// Returns `true` when any application is actively running audio I/O on `"Sotto Microphone"`.
+    /// Returns `true` when any application is actively running audio I/O on `"SysUtilities Microphone"`.
     public static func isVirtualMicRunning() -> Bool {
         guard let dev = deviceID(uid: virtualMicUID) else { return false }
         var running: UInt32 = 0

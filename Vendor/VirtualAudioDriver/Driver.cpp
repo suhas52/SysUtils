@@ -1,9 +1,9 @@
-// Sotto HAL audio-server plug-in.
+// Virtual microphone HAL audio-server plug-in (adapted from Sotto; see Vendor/SOTTO-LICENSE).
 //
 // Presents two devices:
-//   "Sotto Microphone" — visible input; call apps read cleaned audio here.
-//   "Sotto Bridge"     — hidden output; only the authorized Sotto app writes
-//                        cleaned audio here, which the driver loops to the mic.
+//   "SysUtilities Microphone" — visible input; call apps read cleaned audio here.
+//   "SysUtilities Bridge"     — hidden output; only the authorized host app writes
+//                               cleaned audio here, which the driver loops to the mic.
 //
 // The app writes processed audio to the bridge; the driver stores it in a
 // sample-time-indexed ring and serves it to any app reading the mic, delayed by
@@ -46,8 +46,8 @@ namespace {
 
 constexpr UInt32 kSampleRate = 48000;
 constexpr Float64 kFrameDelay = 960.0; // read margin behind the writer (absorbs cross-device jitter)
-constexpr char kMicUID[] = "SottoMicrophone";
-constexpr char kBridgeUID[] = "SottoBridge";
+constexpr char kMicUID[] = "SysUtilitiesMicrophone";
+constexpr char kBridgeUID[] = "SysUtilitiesBridge";
 
 constexpr AudioObjectPropertySelector kPropRunning = 'sRun';
 constexpr AudioObjectPropertySelector kPropBridge = 'sBrg';
@@ -73,11 +73,11 @@ CFPropertyListRef MakeBool(bool v) {
 }
 
 // Shared across both devices' handlers.
-struct SottoState {
+struct DriverState {
     BridgeRing ring{8192};
-    std::atomic<pid_t> authorizedPid{0};  // the Sotto app's pid, once it connects
+    std::atomic<pid_t> authorizedPid{0};  // the host app's pid, once it connects
     std::atomic<bool> bridgeConnected{false};
-    std::atomic<int> micClients{0};       // non-Sotto apps attached to the mic
+    std::atomic<int> micClients{0};       // external apps attached to the mic
     std::atomic<bool> micRunning{false};  // true while any client is actively running IO
     std::atomic<bool> micHidden{false};
     // Diagnostics (observable via custom properties).
@@ -89,10 +89,10 @@ struct SottoState {
 // Bridge: receives the app's cleaned audio and stores it in the ring.
 class BridgeHandler : public aspl::ControlRequestHandler, public aspl::IORequestHandler {
 public:
-    explicit BridgeHandler(std::shared_ptr<SottoState> s) : state_(std::move(s)) {}
+    explicit BridgeHandler(std::shared_ptr<DriverState> s) : state_(std::move(s)) {}
 
     std::shared_ptr<aspl::Client> OnAddClient(const aspl::ClientInfo& info) override {
-        if (sotto::is_authorized_client(info.ProcessID, info.BundleID)) {
+        if (virtual_audio::is_authorized_client(info.ProcessID, info.BundleID)) {
             state_->authorizedPid.store(info.ProcessID, std::memory_order_release);
             state_->bridgeConnected.store(true, std::memory_order_release);
         }
@@ -107,7 +107,7 @@ public:
     }
 
     // With mixing enabled (the default), the HAL delivers the stream's final
-    // output here. The bridge is hidden, so only the authorized Sotto app (which
+    // output here. The bridge is hidden, so only the authorized host app (which
     // resolves it via UID translation) can connect and feed it; we gate the store
     // on that authorized connection.
     void OnWriteMixedOutput(const std::shared_ptr<aspl::Stream>&,
@@ -123,13 +123,13 @@ public:
     }
 
 private:
-    std::shared_ptr<SottoState> state_;
+    std::shared_ptr<DriverState> state_;
 };
 
 // Mic: serves the ring (delayed by one frame) to any reading app.
 class MicHandler : public aspl::ControlRequestHandler, public aspl::IORequestHandler {
 public:
-    explicit MicHandler(std::shared_ptr<SottoState> s) : state_(std::move(s)) {}
+    explicit MicHandler(std::shared_ptr<DriverState> s) : state_(std::move(s)) {}
 
     OSStatus OnStartIO() override {
         state_->micRunning.store(true, std::memory_order_release);
@@ -166,15 +166,15 @@ public:
     }
 
 private:
-    std::shared_ptr<SottoState> state_;
+    std::shared_ptr<DriverState> state_;
 };
 
 // Device variant that derives its zero timestamp from a shared clock anchor.
-class SottoDevice : public aspl::Device {
+class VirtualAudioDevice : public aspl::Device {
 public:
-    SottoDevice(std::shared_ptr<aspl::Context> ctx,
-                const aspl::DeviceParameters& params,
-                std::shared_ptr<SharedClock> clock)
+    VirtualAudioDevice(std::shared_ptr<aspl::Context> ctx,
+                       const aspl::DeviceParameters& params,
+                       std::shared_ptr<SharedClock> clock)
         : aspl::Device(std::move(ctx), params), clock_(std::move(clock)) {}
 
 protected:
@@ -195,14 +195,14 @@ private:
     std::shared_ptr<SharedClock> clock_;
 };
 
-std::shared_ptr<aspl::Driver> CreateSottoDriver() {
+std::shared_ptr<aspl::Driver> CreateVirtualAudioDriver() {
     auto context = std::make_shared<aspl::Context>();
-    auto state = std::make_shared<SottoState>();
+    auto state = std::make_shared<DriverState>();
     auto clock = std::make_shared<SharedClock>();
 
-    // --- Sotto Microphone (visible input) ---
+    // --- SysUtilities Microphone (visible input) ---
     aspl::DeviceParameters micParams;
-    micParams.Name = "Sotto Microphone";
+    micParams.Name = "SysUtilities Microphone";
     micParams.DeviceUID = kMicUID;
     micParams.SampleRate = kSampleRate;
     micParams.ChannelCount = 1;
@@ -210,7 +210,7 @@ std::shared_ptr<aspl::Driver> CreateSottoDriver() {
     micParams.CanBeDefaultForSystemSounds = false;
     micParams.Latency = 480;
     micParams.ZeroTimeStampPeriod = 480; // shared period keeps the two clocks aligned
-    auto micDevice = std::make_shared<SottoDevice>(context, micParams, clock);
+    auto micDevice = std::make_shared<VirtualAudioDevice>(context, micParams, clock);
     {
         aspl::StreamParameters sp;
         sp.Direction = aspl::Direction::Input;
@@ -235,16 +235,16 @@ std::shared_ptr<aspl::Driver> CreateSottoDriver() {
             micDevice->SetIsHidden(n != 0);
         });
 
-    // --- Sotto Bridge (hidden output, app-only) ---
+    // --- SysUtilities Bridge (hidden output, app-only) ---
     aspl::DeviceParameters bridgeParams;
-    bridgeParams.Name = "Sotto Bridge";
+    bridgeParams.Name = "SysUtilities Bridge";
     bridgeParams.DeviceUID = kBridgeUID;
     bridgeParams.SampleRate = kSampleRate;
     bridgeParams.ChannelCount = 1;
     bridgeParams.CanBeDefault = false;
     bridgeParams.CanBeDefaultForSystemSounds = false;
     bridgeParams.ZeroTimeStampPeriod = 480;
-    auto bridgeDevice = std::make_shared<SottoDevice>(context, bridgeParams, clock);
+    auto bridgeDevice = std::make_shared<VirtualAudioDevice>(context, bridgeParams, clock);
     bridgeDevice->SetIsHidden(true);
     {
         aspl::StreamParameters sp;
@@ -283,10 +283,10 @@ std::shared_ptr<aspl::Driver> CreateSottoDriver() {
 
 } // namespace
 
-extern "C" void* SottoEntryPoint(CFAllocatorRef /*allocator*/, CFUUIDRef typeUUID) {
+extern "C" void* SysUtilitiesAudioEntryPoint(CFAllocatorRef /*allocator*/, CFUUIDRef typeUUID) {
     if (!CFEqual(typeUUID, kAudioServerPlugInTypeUUID)) {
         return nullptr;
     }
-    static std::shared_ptr<aspl::Driver> driver = CreateSottoDriver();
+    static std::shared_ptr<aspl::Driver> driver = CreateVirtualAudioDriver();
     return driver->GetReference();
 }

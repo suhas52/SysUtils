@@ -3,22 +3,22 @@
 #include <Security/Security.h>
 #include <CoreFoundation/CoreFoundation.h>
 
-#ifndef SOTTO_TEAM_ID
-#define SOTTO_TEAM_ID ""
+#ifndef VIRTUAL_AUDIO_TEAM_ID
+#define VIRTUAL_AUDIO_TEAM_ID ""
 #endif
-#ifndef SOTTO_BUNDLE_ID
-#define SOTTO_BUNDLE_ID "io.github.sotto-audio.Sotto"
+#ifndef VIRTUAL_AUDIO_BUNDLE_ID
+#define VIRTUAL_AUDIO_BUNDLE_ID "com.suhas.SysUtilities"
 #endif
 
-namespace sotto {
+namespace virtual_audio {
 
 bool is_authorized_client_for_test(const std::string& client_bundle_id,
                                    const std::string& client_team_id) {
-    const std::string build_team = SOTTO_TEAM_ID;
+    const std::string build_team = VIRTUAL_AUDIO_TEAM_ID;
     if (!build_team.empty()) {
         return client_team_id == build_team;
     }
-    return client_bundle_id == std::string(SOTTO_BUNDLE_ID);
+    return client_bundle_id == std::string(VIRTUAL_AUDIO_BUNDLE_ID);
 }
 
 // Resolve the client's signing Team ID from its PID. Returns empty on failure
@@ -59,4 +59,4 @@ bool is_authorized_client(pid_t pid, const std::string& client_bundle_id) {
     return is_authorized_client_for_test(client_bundle_id, team_id_for_pid(pid));
 }
 
-} // namespace sotto
+} // namespace virtual_audio

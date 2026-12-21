@@ -4,7 +4,7 @@ import Foundation
 
 /// High-level `@MainActor` controller managing on-demand Apple Voice Isolation passthrough:
 /// stays completely idle (no hardware mic capture, no menu-bar mic indicator) until an
-/// external application actively opens/reads the virtual `"Sotto Microphone"` device.
+/// external application actively opens/reads the virtual `"SysUtilities Microphone"` device.
 @MainActor
 public final class NoiseCancellingController {
     public struct StatusSnapshot: Sendable {
@@ -35,8 +35,10 @@ public final class NoiseCancellingController {
         }
     }
 
-    private static let enabledPrefKey = "sottoEnabled"
-    private static let micUIDPrefKey = "sottoMicUID"
+    private static let enabledPrefKey = "voiceIsolationMicEnabled"
+    private static let micUIDPrefKey = "voiceIsolationMicUID"
+    private static let legacyEnabledPrefKey = "sottoEnabled"
+    private static let legacyMicUIDPrefKey = "sottoMicUID"
 
     private let audioSystem = CoreAudioSystem()
     private let deviceMonitor: DeviceMonitor
@@ -50,13 +52,25 @@ public final class NoiseCancellingController {
     public var onStatusChanged: (() -> Void)?
 
     public var isEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.enabledPrefKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.enabledPrefKey) }
+        get {
+            if UserDefaults.standard.object(forKey: Self.enabledPrefKey) != nil {
+                return UserDefaults.standard.bool(forKey: Self.enabledPrefKey)
+            }
+            return UserDefaults.standard.bool(forKey: Self.legacyEnabledPrefKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.enabledPrefKey)
+        }
     }
 
     public var savedMicUID: String? {
-        get { UserDefaults.standard.string(forKey: Self.micUIDPrefKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.micUIDPrefKey) }
+        get {
+            UserDefaults.standard.string(forKey: Self.micUIDPrefKey)
+                ?? UserDefaults.standard.string(forKey: Self.legacyMicUIDPrefKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.micUIDPrefKey)
+        }
     }
 
     public init() {
@@ -152,8 +166,8 @@ public final class NoiseCancellingController {
 
     public func installDriverAndRefresh() {
         do {
-            try SottoDriverInstaller.installBundledDriver()
-            lastErrorMessage = "Driver installed. Wait 1–2s for Core Audio to register Sotto Microphone."
+            try VirtualMicDriverInstaller.installBundledDriver()
+            lastErrorMessage = "Driver installed. Wait 1–2s for Core Audio to register SysUtilities Microphone."
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
                 guard let self else { return }
                 if self.isEnabled {
@@ -179,8 +193,8 @@ public final class NoiseCancellingController {
         let selected = deviceMonitor.selectedUID
             ?? deviceMonitor.preferredInitialDevice(savedUID: savedMicUID)?.uid
             ?? ""
-        let driverInstalled = SottoDriverInstaller.isDriverBundlePresent
-        let bridgeReady = SottoDriverInstaller.isVirtualMicReady
+        let driverInstalled = VirtualMicDriverInstaller.isDriverBundlePresent
+        let bridgeReady = VirtualMicDriverInstaller.isVirtualMicReady
 
         let message: String
         if let err = lastErrorMessage {
@@ -212,11 +226,11 @@ public final class NoiseCancellingController {
     // MARK: - On-Demand Core Audio Activity Tracking
 
     private func armOnDemandPassthrough() {
-        guard SottoDriverInstaller.isVirtualMicReady else {
+        guard VirtualMicDriverInstaller.isVirtualMicReady else {
             isEnabled = false
-            lastErrorMessage = SottoDriverInstaller.isDriverBundlePresent
-                ? "Sotto Bridge device not visible yet; wait a second or restart coreaudiod."
-                : "Install SottoAudio.driver first using the button below."
+            lastErrorMessage = VirtualMicDriverInstaller.isDriverBundlePresent
+                ? "SysUtilities Bridge device not visible yet; wait a second or restart coreaudiod."
+                : "Install SysUtilitiesAudio.driver first using the button below."
             onStatusChanged?()
             return
         }
@@ -276,7 +290,7 @@ public final class NoiseCancellingController {
 
     private func syncPipelineWithVirtualMicDemand() {
         isVirtualMicInUse = AudioEngine.isVirtualMicRunning()
-        let bridgeReady = SottoDriverInstaller.isVirtualMicReady
+        let bridgeReady = VirtualMicDriverInstaller.isVirtualMicReady
         let physicalMic = deviceMonitor.preferredInitialDevice(savedUID: savedMicUID)
 
         let wantRunning = Self.shouldRunPassthrough(

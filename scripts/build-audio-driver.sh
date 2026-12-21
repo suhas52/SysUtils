@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DRIVER_DIR="$ROOT_DIR/Vendor/SottoDriver"
+DRIVER_DIR="$ROOT_DIR/Vendor/VirtualAudioDriver"
 
 CMAKE_BIN="$(command -v cmake || true)"
 if [[ -z "$CMAKE_BIN" ]]; then
@@ -10,11 +10,11 @@ if [[ -z "$CMAKE_BIN" ]]; then
   exit 1
 fi
 
-echo "Building SottoAudio.driver (authorized for com.suhas.SysUtilities)..."
-"$CMAKE_BIN" -S "$DRIVER_DIR" -B "$DRIVER_DIR/build" -DCMAKE_BUILD_TYPE=Release -DSOTTO_BUNDLE_ID="com.suhas.SysUtilities"
+echo "Building SysUtilitiesAudio.driver (authorized for com.suhas.SysUtilities)..."
+"$CMAKE_BIN" -S "$DRIVER_DIR" -B "$DRIVER_DIR/build" -DCMAKE_BUILD_TYPE=Release -DVIRTUAL_AUDIO_BUNDLE_ID="com.suhas.SysUtilities"
 "$CMAKE_BIN" --build "$DRIVER_DIR/build"
 
-DRIVER_BUNDLE="$DRIVER_DIR/build/SottoAudio.driver"
+DRIVER_BUNDLE="$DRIVER_DIR/build/SysUtilitiesAudio.driver"
 if [[ ! -d "$DRIVER_BUNDLE" ]]; then
   echo "Error: expected $DRIVER_BUNDLE was not produced" >&2
   exit 1

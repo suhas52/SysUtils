@@ -23,7 +23,7 @@ public final class SettingsViewController: NSViewController {
         public let instantSpaceSwitcherEnabled: Bool
         public let mouseActionsEnabled: Bool
         public let reverseMouseScrollEnabled: Bool
-        public let sottoStatus: NoiseCancellingController.StatusSnapshot
+        public let voiceIsolationStatus: NoiseCancellingController.StatusSnapshot
         public let indexedAppCount: Int
         public let yomitanDictionaryCount: Int
 
@@ -36,7 +36,7 @@ public final class SettingsViewController: NSViewController {
             instantSpaceSwitcherEnabled: Bool,
             mouseActionsEnabled: Bool,
             reverseMouseScrollEnabled: Bool,
-            sottoStatus: NoiseCancellingController.StatusSnapshot,
+            voiceIsolationStatus: NoiseCancellingController.StatusSnapshot,
             indexedAppCount: Int,
             yomitanDictionaryCount: Int
         ) {
@@ -48,7 +48,7 @@ public final class SettingsViewController: NSViewController {
             self.instantSpaceSwitcherEnabled = instantSpaceSwitcherEnabled
             self.mouseActionsEnabled = mouseActionsEnabled
             self.reverseMouseScrollEnabled = reverseMouseScrollEnabled
-            self.sottoStatus = sottoStatus
+            self.voiceIsolationStatus = voiceIsolationStatus
             self.indexedAppCount = indexedAppCount
             self.yomitanDictionaryCount = yomitanDictionaryCount
         }
@@ -64,9 +64,9 @@ public final class SettingsViewController: NSViewController {
     private let onSetInstantSpaceSwitcherEnabled: (Bool) -> Void
     private let onSetMouseActionsEnabled: (Bool) -> Void
     private let onSetReverseMouseScrollEnabled: (Bool) -> Void
-    private let onSetSottoEnabled: (Bool) -> Void
-    private let onSelectSottoMic: (String) -> Void
-    private let onInstallSottoDriver: () -> Void
+    private let onSetVoiceIsolationEnabled: (Bool) -> Void
+    private let onSelectVoiceIsolationMic: (String) -> Void
+    private let onInstallVoiceIsolationDriver: () -> Void
     private let onRefreshApps: () -> Int
     private let onOpenYomitanDictionaries: () -> Void
     private let onSaveShortcut: (String, HotkeySpec) -> Void
@@ -97,11 +97,11 @@ public final class SettingsViewController: NSViewController {
     private let launchAtLoginSwitch = NSSwitch()
     private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "")
 
-    private let sottoEnableSwitch = NSSwitch()
-    private let sottoStatusSubtitle = NSTextField(wrappingLabelWithString: "")
-    private let sottoMicPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let sottoDriverBadge = NSTextField(labelWithString: "")
-    private let sottoDriverButton = NSButton(title: "Install Driver…", target: nil, action: nil)
+    private let voiceIsolationEnableSwitch = NSSwitch()
+    private let voiceIsolationStatusSubtitle = NSTextField(wrappingLabelWithString: "")
+    private let voiceIsolationMicPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let voiceIsolationDriverBadge = NSTextField(labelWithString: "")
+    private let voiceIsolationDriverButton = NSButton(title: "Install Driver…", target: nil, action: nil)
     private var displayedMicUIDs: [String] = []
 
     private let appsSubtitleLabel = NSTextField(labelWithString: "")
@@ -119,9 +119,9 @@ public final class SettingsViewController: NSViewController {
         onSetInstantSpaceSwitcherEnabled: @escaping (Bool) -> Void,
         onSetMouseActionsEnabled: @escaping (Bool) -> Void,
         onSetReverseMouseScrollEnabled: @escaping (Bool) -> Void,
-        onSetSottoEnabled: @escaping (Bool) -> Void,
-        onSelectSottoMic: @escaping (String) -> Void,
-        onInstallSottoDriver: @escaping () -> Void,
+        onSetVoiceIsolationEnabled: @escaping (Bool) -> Void,
+        onSelectVoiceIsolationMic: @escaping (String) -> Void,
+        onInstallVoiceIsolationDriver: @escaping () -> Void,
         onRefreshApps: @escaping () -> Int,
         onOpenYomitanDictionaries: @escaping () -> Void,
         onSaveShortcut: @escaping (String, HotkeySpec) -> Void,
@@ -139,9 +139,9 @@ public final class SettingsViewController: NSViewController {
         self.onSetInstantSpaceSwitcherEnabled = onSetInstantSpaceSwitcherEnabled
         self.onSetMouseActionsEnabled = onSetMouseActionsEnabled
         self.onSetReverseMouseScrollEnabled = onSetReverseMouseScrollEnabled
-        self.onSetSottoEnabled = onSetSottoEnabled
-        self.onSelectSottoMic = onSelectSottoMic
-        self.onInstallSottoDriver = onInstallSottoDriver
+        self.onSetVoiceIsolationEnabled = onSetVoiceIsolationEnabled
+        self.onSelectVoiceIsolationMic = onSelectVoiceIsolationMic
+        self.onInstallVoiceIsolationDriver = onInstallVoiceIsolationDriver
         self.onRefreshApps = onRefreshApps
         self.onOpenYomitanDictionaries = onOpenYomitanDictionaries
         self.onSaveShortcut = onSaveShortcut
@@ -189,38 +189,38 @@ public final class SettingsViewController: NSViewController {
         let loginEnabled = (SMAppService.mainApp.status == .enabled)
         launchAtLoginSwitch.state = loginEnabled ? .on : .off
 
-        let sotto = snap.sottoStatus
-        sottoEnableSwitch.state = sotto.isEnabled ? .on : .off
-        sottoEnableSwitch.isEnabled = sotto.bridgeReady
-        sottoStatusSubtitle.stringValue = sotto.statusMessage
-        sottoStatusSubtitle.textColor = (sotto.isRunning) ? .systemGreen : .secondaryLabelColor
+        let voiceIsolation = snap.voiceIsolationStatus
+        voiceIsolationEnableSwitch.state = voiceIsolation.isEnabled ? .on : .off
+        voiceIsolationEnableSwitch.isEnabled = voiceIsolation.bridgeReady
+        voiceIsolationStatusSubtitle.stringValue = voiceIsolation.statusMessage
+        voiceIsolationStatusSubtitle.textColor = (voiceIsolation.isRunning) ? .systemGreen : .secondaryLabelColor
 
-        let newUIDs = sotto.availableMics.map(\.uid)
+        let newUIDs = voiceIsolation.availableMics.map(\.uid)
         if newUIDs != displayedMicUIDs {
             displayedMicUIDs = newUIDs
-            sottoMicPopup.removeAllItems()
-            if sotto.availableMics.isEmpty {
-                sottoMicPopup.addItem(withTitle: "No Physical Microphones")
-                sottoMicPopup.isEnabled = false
+            voiceIsolationMicPopup.removeAllItems()
+            if voiceIsolation.availableMics.isEmpty {
+                voiceIsolationMicPopup.addItem(withTitle: "No Physical Microphones")
+                voiceIsolationMicPopup.isEnabled = false
             } else {
-                for mic in sotto.availableMics {
-                    sottoMicPopup.addItem(withTitle: mic.name)
+                for mic in voiceIsolation.availableMics {
+                    voiceIsolationMicPopup.addItem(withTitle: mic.name)
                 }
-                sottoMicPopup.isEnabled = true
+                voiceIsolationMicPopup.isEnabled = true
             }
         }
-        if let idx = displayedMicUIDs.firstIndex(of: sotto.selectedMicUID) {
-            sottoMicPopup.selectItem(at: idx)
+        if let idx = displayedMicUIDs.firstIndex(of: voiceIsolation.selectedMicUID) {
+            voiceIsolationMicPopup.selectItem(at: idx)
         }
 
-        if sotto.driverInstalled {
-            sottoDriverBadge.stringValue = sotto.bridgeReady ? "● Ready" : "● Installed"
-            sottoDriverBadge.textColor = sotto.bridgeReady ? .systemGreen : .systemOrange
-            sottoDriverButton.title = "Reinstall Driver…"
+        if voiceIsolation.driverInstalled {
+            voiceIsolationDriverBadge.stringValue = voiceIsolation.bridgeReady ? "● Ready" : "● Installed"
+            voiceIsolationDriverBadge.textColor = voiceIsolation.bridgeReady ? .systemGreen : .systemOrange
+            voiceIsolationDriverButton.title = "Reinstall Driver…"
         } else {
-            sottoDriverBadge.stringValue = "● Not Installed"
-            sottoDriverBadge.textColor = .systemOrange
-            sottoDriverButton.title = "Install Driver…"
+            voiceIsolationDriverBadge.stringValue = "● Not Installed"
+            voiceIsolationDriverBadge.textColor = .systemOrange
+            voiceIsolationDriverButton.title = "Install Driver…"
         }
 
         appsSubtitleLabel.stringValue = "\(snap.indexedAppCount) applications indexed"
@@ -449,41 +449,41 @@ public final class SettingsViewController: NSViewController {
         ])
         addCardToStack(featuresCard)
 
-        // 3. Voice Isolation Microphone Passthrough (SottoAudio)
-        addSectionTitle("Voice Isolation Mic (Sotto)")
-        sottoEnableSwitch.target = self
-        sottoEnableSwitch.action = #selector(sottoEnableToggled(_:))
-        sottoMicPopup.target = self
-        sottoMicPopup.action = #selector(sottoMicSelected(_:))
-        sottoMicPopup.controlSize = .small
+        // 3. Voice Isolation Microphone Passthrough
+        addSectionTitle("Voice Isolation Mic")
+        voiceIsolationEnableSwitch.target = self
+        voiceIsolationEnableSwitch.action = #selector(voiceIsolationEnableToggled(_:))
+        voiceIsolationMicPopup.target = self
+        voiceIsolationMicPopup.action = #selector(voiceIsolationMicSelected(_:))
+        voiceIsolationMicPopup.controlSize = .small
 
-        sottoDriverBadge.font = .systemFont(ofSize: 11, weight: .semibold)
-        sottoDriverBadge.setContentHuggingPriority(.required, for: .horizontal)
-        let driverTitle = NSTextField(labelWithString: "SottoAudio HAL Driver")
+        voiceIsolationDriverBadge.font = .systemFont(ofSize: 11, weight: .semibold)
+        voiceIsolationDriverBadge.setContentHuggingPriority(.required, for: .horizontal)
+        let driverTitle = NSTextField(labelWithString: "Virtual Audio HAL Driver")
         driverTitle.font = .systemFont(ofSize: 13.5, weight: .medium)
-        let driverTitleRow = NSStackView(views: [driverTitle, sottoDriverBadge])
+        let driverTitleRow = NSStackView(views: [driverTitle, voiceIsolationDriverBadge])
         driverTitleRow.orientation = .horizontal
         driverTitleRow.spacing = 8
         driverTitleRow.alignment = .firstBaseline
-        sottoDriverButton.bezelStyle = .rounded
-        sottoDriverButton.controlSize = .small
-        sottoDriverButton.target = self
-        sottoDriverButton.action = #selector(installSottoDriverTapped)
-        sottoDriverButton.setContentHuggingPriority(.required, for: .horizontal)
+        voiceIsolationDriverButton.bezelStyle = .rounded
+        voiceIsolationDriverButton.controlSize = .small
+        voiceIsolationDriverButton.target = self
+        voiceIsolationDriverButton.action = #selector(installVoiceIsolationDriverTapped)
+        voiceIsolationDriverButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let sottoCard = makeCard([
+        let voiceIsolationCard = makeCard([
             makeSwitchRow(
                 title: "Enable Voice Isolation Passthrough",
-                subtitleLabel: sottoStatusSubtitle,
-                toggle: sottoEnableSwitch
+                subtitleLabel: voiceIsolationStatusSubtitle,
+                toggle: voiceIsolationEnableSwitch
             ),
             makeControlRow(
                 title: "Input Microphone",
-                control: sottoMicPopup
+                control: voiceIsolationMicPopup
             ),
-            wrapRow(left: driverTitleRow, right: sottoDriverButton),
+            wrapRow(left: driverTitleRow, right: voiceIsolationDriverButton),
         ])
-        addCardToStack(sottoCard)
+        addCardToStack(voiceIsolationCard)
 
         // 4. Built-in Shortcuts Section
         addSectionTitle("Built-in Shortcuts")
@@ -747,20 +747,20 @@ public final class SettingsViewController: NSViewController {
         refreshState()
     }
 
-    @objc private func sottoEnableToggled(_ sender: NSSwitch) {
-        onSetSottoEnabled(sender.state == .on)
+    @objc private func voiceIsolationEnableToggled(_ sender: NSSwitch) {
+        onSetVoiceIsolationEnabled(sender.state == .on)
         refreshState()
     }
 
-    @objc private func sottoMicSelected(_ sender: NSPopUpButton) {
+    @objc private func voiceIsolationMicSelected(_ sender: NSPopUpButton) {
         let idx = sender.indexOfSelectedItem
         guard idx >= 0, idx < displayedMicUIDs.count else { return }
-        onSelectSottoMic(displayedMicUIDs[idx])
+        onSelectVoiceIsolationMic(displayedMicUIDs[idx])
         refreshState()
     }
 
-    @objc private func installSottoDriverTapped() {
-        onInstallSottoDriver()
+    @objc private func installVoiceIsolationDriverTapped() {
+        onInstallVoiceIsolationDriver()
         refreshState()
     }
 

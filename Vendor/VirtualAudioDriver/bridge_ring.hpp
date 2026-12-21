@@ -1,5 +1,5 @@
-#ifndef SOTTO_BRIDGE_RING_HPP
-#define SOTTO_BRIDGE_RING_HPP
+#ifndef VIRTUAL_AUDIO_BRIDGE_RING_HPP
+#define VIRTUAL_AUDIO_BRIDGE_RING_HPP
 
 #include <atomic>
 #include <cstdint>
@@ -9,7 +9,7 @@
 // Sample-time-indexed circular buffer for the bridge->mic path.
 //
 // The frame for absolute sample time t lives at index (t mod capacity). The
-// single writer (the Sotto app, via the bridge output) stores frames and
+// single writer (the host app, via the bridge output) stores frames and
 // advances an atomic write-end marker; any number of readers (call apps, via
 // the mic input) fetch by absolute time without consuming, so multiple apps can
 // read the same mic concurrently. Lock-free and allocation-free on the IO path.

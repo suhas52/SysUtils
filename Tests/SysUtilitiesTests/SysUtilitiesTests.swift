@@ -925,7 +925,7 @@ struct MouseEnhancementsTests {
     }
 }
 
-@Suite("NoiseCancelling (Sotto)")
+@Suite("NoiseCancelling")
 struct NoiseCancellingTests {
     private final class MockAudioSystem: AudioSystem, @unchecked Sendable {
         var devices: [MicDevice]
@@ -986,7 +986,7 @@ struct NoiseCancellingTests {
             hasPhysicalMic: true
         ) == false)
 
-        // Armed & idle (no app reading Sotto Microphone): stays off so menu-bar mic dot stays hidden
+        // Armed & idle (no app reading SysUtilities Microphone): stays off so menu-bar mic dot stays hidden
         #expect(NoiseCancellingController.shouldRunPassthrough(
             enabled: true,
             virtualMicInUse: false,
@@ -994,7 +994,7 @@ struct NoiseCancellingTests {
             hasPhysicalMic: true
         ) == false)
 
-        // External app actively reading Sotto Microphone: starts passthrough
+        // External app actively reading SysUtilities Microphone: starts passthrough
         #expect(NoiseCancellingController.shouldRunPassthrough(
             enabled: true,
             virtualMicInUse: true,
@@ -1017,12 +1017,12 @@ struct NoiseCancellingTests {
         ) == false)
     }
 
-    @Test("DeviceMonitor hides Sotto virtual devices and falls back on unplug")
+    @Test("DeviceMonitor hides SysUtilities virtual audio devices and falls back on unplug")
     func deviceMonitorFallback() {
         let sys = MockAudioSystem(
             devices: [
-                MicDevice(uid: "SottoMicrophone", name: "Sotto Microphone"),
-                MicDevice(uid: "SottoBridge", name: "Sotto Bridge"),
+                MicDevice(uid: "SysUtilitiesMicrophone", name: "SysUtilities Microphone"),
+                MicDevice(uid: "SysUtilitiesBridge", name: "SysUtilities Bridge"),
                 MicDevice(uid: "usb-mic", name: "USB Mic"),
                 MicDevice(uid: "builtin-mic", name: "MacBook Pro Mic")
             ],

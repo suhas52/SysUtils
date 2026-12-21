@@ -340,7 +340,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                         instantSpaceSwitcherEnabled: false,
                         mouseActionsEnabled: false,
                         reverseMouseScrollEnabled: false,
-                        sottoStatus: NoiseCancellingController.StatusSnapshot(
+                        voiceIsolationStatus: NoiseCancellingController.StatusSnapshot(
                             isEnabled: false,
                             isRunning: false,
                             selectedMicUID: "",
@@ -362,7 +362,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                     instantSpaceSwitcherEnabled: self.isInstantSpaceSwitcherEnabled,
                     mouseActionsEnabled: self.isMouseActionsEnabled,
                     reverseMouseScrollEnabled: self.isReverseMouseScrollEnabled,
-                    sottoStatus: self.noiseCancellingController.statusSnapshot(),
+                    voiceIsolationStatus: self.noiseCancellingController.statusSnapshot(),
                     indexedAppCount: self.appIndexer.currentApps().count,
                     yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
                 )
@@ -394,13 +394,13 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onSetReverseMouseScrollEnabled: { [weak self] enabled in
                 self?.setReverseMouseScrollEnabled(enabled)
             },
-            onSetSottoEnabled: { [weak self] enabled in
+            onSetVoiceIsolationEnabled: { [weak self] enabled in
                 self?.noiseCancellingController.setEnabled(enabled)
             },
-            onSelectSottoMic: { [weak self] uid in
+            onSelectVoiceIsolationMic: { [weak self] uid in
                 self?.noiseCancellingController.selectMicrophone(uid: uid)
             },
-            onInstallSottoDriver: { [weak self] in
+            onInstallVoiceIsolationDriver: { [weak self] in
                 self?.noiseCancellingController.installDriverAndRefresh()
             },
             onRefreshApps: { [weak self] in

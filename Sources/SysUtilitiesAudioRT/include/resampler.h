@@ -1,5 +1,5 @@
-#ifndef SOTTO_RESAMPLER_H
-#define SOTTO_RESAMPLER_H
+#ifndef SYSUTILS_RESAMPLER_H
+#define SYSUTILS_RESAMPLER_H
 
 #include <stdint.h>
 
