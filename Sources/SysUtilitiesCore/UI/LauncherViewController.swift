@@ -5,6 +5,7 @@ import Carbon
 public enum LauncherMode: Sendable, Equatable {
     case launcher
     case clipboard
+    case emoji
 }
 
 /// Main launcher view controller hosting the search input, optional permission banner,
@@ -25,6 +26,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     private let onDeleteClipboardEntry: (ClipboardEntry) -> Void
     private let onPreviewClipboardEntry: (ClipboardEntry) -> Void
     private let onShareClipboardEntry: (ClipboardEntry, NSView) -> Void
+    private let onPasteEmoji: (EmojiItem) -> Void
     private let onRecordingStateChanged: (Bool) -> Void
     private let onOpenSettings: () -> Void
 
@@ -40,6 +42,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
 
     private let scrollView = NSScrollView()
     private let tableView = NSTableView()
+    private let emojiGridView = EmojiGridContainerView()
     private let emptyStateLabel = NSTextField(labelWithString: "No matching apps or expressions")
     private let footerLabel = NSTextField(labelWithString: "↑↓ Navigate · ↩ Open / Copy · ⎋ Close")
     private let actionsButton = NSButton(title: "Actions ⌘K", target: nil, action: nil)
@@ -50,6 +53,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
 
     public private(set) var mode: LauncherMode = .launcher
     private var results: [SearchResult] = []
+    private var emojiItems: [EmojiItem] = []
     private var accessibilityGranted = true
     private var feedbackClearWorkItem: DispatchWorkItem?
 
@@ -66,6 +70,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         onDeleteClipboardEntry: @escaping (ClipboardEntry) -> Void,
         onPreviewClipboardEntry: @escaping (ClipboardEntry) -> Void,
         onShareClipboardEntry: @escaping (ClipboardEntry, NSView) -> Void,
+        onPasteEmoji: @escaping (EmojiItem) -> Void = { _ in },
         onRecordingStateChanged: @escaping (Bool) -> Void,
         onOpenSettings: @escaping () -> Void,
         onDismissRequested: @escaping () -> Void,
@@ -83,6 +88,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         self.onDeleteClipboardEntry = onDeleteClipboardEntry
         self.onPreviewClipboardEntry = onPreviewClipboardEntry
         self.onShareClipboardEntry = onShareClipboardEntry
+        self.onPasteEmoji = onPasteEmoji
         self.onRecordingStateChanged = onRecordingStateChanged
         self.onOpenSettings = onOpenSettings
         self.onDismissRequested = onDismissRequested
@@ -157,6 +163,13 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
                 return true
             }
         }
+        if mode == .emoji {
+            if pressed == HotkeySpec(keyCode: UInt16(kVK_Return), modifiers: .command),
+               let item = emojiGridView.selectedEmoji {
+                onPasteEmoji(item)
+                return true
+            }
+        }
         return false
     }
 
@@ -171,6 +184,15 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
 
     /// Re-runs the search query against current index/database state.
     public func reloadResults(resetSelection: Bool = false) {
+        if mode == .emoji {
+            let previousChar = resetSelection ? nil : emojiGridView.selectedEmoji?.character
+            emojiItems = searchEngine.searchEmojis(query: searchField.stringValue)
+            emojiGridView.update(items: emojiItems, preserveSelectionFor: previousChar)
+            emptyStateLabel.isHidden = !emojiItems.isEmpty
+            updateStatusBadge()
+            return
+        }
+
         let previousID: String? = (!resetSelection && tableView.selectedRow >= 0 && tableView.selectedRow < results.count)
             ? results[tableView.selectedRow].id
             : nil
@@ -180,6 +202,8 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             searchEngine.search(query: searchField.stringValue)
         case .clipboard:
             searchEngine.searchClipboard(query: searchField.stringValue)
+        case .emoji:
+            []
         }
         tableView.reloadData()
 
@@ -202,6 +226,9 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     }
 
     private func applyModeChrome() {
+        scrollView.isHidden = (mode == .emoji)
+        emojiGridView.isHidden = (mode != .emoji)
+
         let symbolName: String
         switch mode {
         case .launcher:
@@ -214,6 +241,11 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             searchField.placeholderString = "Search clipboard history (text, images, videos, files)..."
             emptyStateLabel.stringValue = "No clipboard history yet"
             footerLabel.stringValue = "↑↓ Navigate · ↩ Paste · ⌘Y Preview · ⌘P Pin · ⎋ Close"
+        case .emoji:
+            symbolName = "face.smiling"
+            searchField.placeholderString = "Search emojis (e.g. fire, heart, laugh, rocket)..."
+            emptyStateLabel.stringValue = "No matching emojis"
+            footerLabel.stringValue = "↑↓←→ Navigate · ↩ Copy · ⌘↩ Paste · ⎋ Close"
         }
 
         let config = NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)
@@ -340,6 +372,16 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
 
+        emojiGridView.translatesAutoresizingMaskIntoConstraints = false
+        emojiGridView.isHidden = true
+        emojiGridView.onSelectEmoji = { [weak self] _ in
+            self?.focusSearchInput()
+        }
+        emojiGridView.onActivateEmoji = { [weak self] item in
+            guard let self else { return }
+            self.onActivateResult(.emoji(item: item), self.searchField.stringValue)
+        }
+
         emptyStateLabel.translatesAutoresizingMaskIntoConstraints = false
         emptyStateLabel.font = .systemFont(ofSize: 14, weight: .medium)
         emptyStateLabel.textColor = .tertiaryLabelColor
@@ -376,6 +418,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
         visualEffectView.addSubview(topDivider)
         visualEffectView.addSubview(permissionBanner)
         visualEffectView.addSubview(scrollView)
+        visualEffectView.addSubview(emojiGridView)
         visualEffectView.addSubview(emptyStateLabel)
         visualEffectView.addSubview(bottomDivider)
         visualEffectView.addSubview(footerView)
@@ -420,6 +463,11 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             scrollView.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor, constant: -4),
+
+            emojiGridView.topAnchor.constraint(equalTo: permissionBanner.bottomAnchor, constant: 4),
+            emojiGridView.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
+            emojiGridView.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
+            emojiGridView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor, constant: -4),
 
             emptyStateLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             emptyStateLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
@@ -469,9 +517,12 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
                 statusBadge.stringValue = "\(results.count) apps"
             case .clipboard:
                 statusBadge.stringValue = "\(results.count) items"
+            case .emoji:
+                statusBadge.stringValue = "\(emojiItems.count) emojis"
             }
         } else {
-            statusBadge.stringValue = "\(results.count) results"
+            let count = (mode == .emoji) ? emojiItems.count : results.count
+            statusBadge.stringValue = "\(count) results"
         }
     }
 
@@ -500,6 +551,9 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     }
 
     private func selectedResult() -> SearchResult? {
+        if mode == .emoji {
+            return emojiGridView.selectedEmoji.map { .emoji(item: $0) }
+        }
         guard !results.isEmpty else { return nil }
         let row = tableView.selectedRow
         let index = (row >= 0 && row < results.count) ? row : 0
@@ -579,6 +633,13 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
                 self?.onDeleteClipboardEntry(entry)
                 self?.reloadResults(resetSelection: false)
                 self?.focusSearchInput()
+            },
+            copyEmoji: { [weak self] item in
+                guard let self else { return }
+                self.onActivateResult(.emoji(item: item), query)
+            },
+            pasteEmoji: { [weak self] item in
+                self?.onPasteEmoji(item)
             }
         )
 
@@ -678,6 +739,45 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
     }
 
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if mode == .emoji {
+            switch commandSelector {
+            case #selector(NSResponder.moveDown(_:)):
+                emojiGridView.moveRow(deltaRows: 1)
+                return true
+            case #selector(NSResponder.moveUp(_:)):
+                emojiGridView.moveRow(deltaRows: -1)
+                return true
+            case #selector(NSResponder.insertTab(_:)):
+                emojiGridView.moveSelection(delta: 1)
+                return true
+            case #selector(NSResponder.insertBacktab(_:)):
+                emojiGridView.moveSelection(delta: -1)
+                return true
+            case #selector(NSResponder.moveLeft(_:)):
+                if searchField.stringValue.isEmpty {
+                    emojiGridView.moveSelection(delta: -1)
+                    return true
+                }
+                return false
+            case #selector(NSResponder.moveRight(_:)):
+                let selectedRange = textView.selectedRange()
+                let textLen = (textView.string as NSString).length
+                if searchField.stringValue.isEmpty || (selectedRange.length == 0 && selectedRange.location == textLen) {
+                    emojiGridView.moveSelection(delta: 1)
+                    return true
+                }
+                return false
+            case #selector(NSResponder.insertNewline(_:)):
+                activateSelectedRow()
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                onDismissRequested()
+                return true
+            default:
+                return false
+            }
+        }
+
         switch commandSelector {
         case #selector(NSResponder.moveDown(_:)):
             moveSelection(delta: 1)
@@ -719,7 +819,7 @@ public final class LauncherViewController: NSViewController, NSTableViewDataSour
             shortcutForKey(cmd.commandKey)
         case .systemSetting(let pane, _, _, _):
             shortcutForKey(pane.paneKey)
-        case .evaluation, .clipboard:
+        case .evaluation, .clipboard, .emoji:
             nil
         }
         cell.configure(

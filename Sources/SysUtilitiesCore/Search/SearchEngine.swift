@@ -183,6 +183,17 @@ public final class SearchEngine: Sendable {
         return matches.map { .clipboard(entry: $0.entry, matchedIndices: $0.indices) }
     }
 
+    /// Searches and frecency-ranks emojis for the Emoji Picker mode.
+    public func searchEmojis(query rawQuery: String, now: Date = Date()) -> [EmojiItem] {
+        let usage = (try? database.fetchAllEmojiUsage()) ?? [:]
+        return EmojiSearchEngine.search(
+            query: rawQuery,
+            usageByEmoji: usage,
+            scorer: scorer,
+            now: now
+        )
+    }
+
     /// Evaluates `query` against a primary title and any secondary search aliases.
     private func bestFuzzyMatch(query: String, primaryName: String, aliases: [String]) -> (score: Double, indices: [Int])? {
         var best: (score: Double, indices: [Int])?

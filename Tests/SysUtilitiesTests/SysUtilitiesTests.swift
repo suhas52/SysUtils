@@ -286,7 +286,7 @@ struct ClipboardHistoryTests {
         #expect(HotkeySpec.defaultOcrRegion.displayString == "⇧⌘T")
         #expect(HotkeySpec.defaultOcrYomitan.displayString == "⇧⌘D")
         #expect(LauncherCommand.ocrFullscreen.defaultShortcut == nil)
-        #expect(LauncherCommand.all.count == 6)
+        #expect(LauncherCommand.all.count == 7)
 
         let db = try DatabaseManager(inMemory: true)
         try db.seedDefaultShortcutsIfNeeded(LauncherCommand.defaultShortcutSeeds)
@@ -1041,5 +1041,63 @@ struct NoiseCancellingTests {
 
         #expect(rebuiltBox.withLock { $0 }?.uid == "builtin-mic")
         #expect(monitor.selectedUID == "builtin-mic")
+    }
+}
+
+@Suite("Emoji Picker")
+struct EmojiPickerTests {
+    @Test("Emoji Picker command appears in main launcher search alongside apps")
+    func emojiCommandAppearsInLauncher() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let engine = SearchEngine(
+            appIndexer: AppIndexer(directories: []),
+            database: db,
+            evaluator: ExpressionEvaluator(currencyService: CurrencyService(database: db))
+        )
+
+        let emptyIDs = engine.search(query: "").map(\.id)
+        #expect(emptyIDs.contains("cmd:cmd.emoji"))
+
+        let emojiResults = engine.search(query: "emoji")
+        #expect(emojiResults.contains { $0.id == "cmd:cmd.emoji" })
+
+        let selectorResults = engine.search(query: "emoji selector")
+        #expect(selectorResults.contains { $0.id == "cmd:cmd.emoji" })
+    }
+
+    @Test("EmojiCatalog contains unique non-empty emojis searchable by name and keywords")
+    func emojiCatalogSearch() {
+        #expect(EmojiCatalog.all.count > 1500)
+        let uniqueChars = Set(EmojiCatalog.all.map(\.character))
+        #expect(uniqueChars.count == EmojiCatalog.all.count)
+
+        let fireResults = EmojiSearchEngine.search(query: "fire", usageByEmoji: [:])
+        #expect(fireResults.first?.character == "🔥")
+
+        let lolResults = EmojiSearchEngine.search(query: "lol", usageByEmoji: [:])
+        #expect(lolResults.contains { $0.character == "😂" || $0.character == "🤣" })
+
+        let rocketResults = EmojiSearchEngine.search(query: "rocket", usageByEmoji: [:])
+        #expect(rocketResults.first?.character == "🚀")
+    }
+
+    @Test("Recording emoji usage promotes frequently used emojis to the top on empty query")
+    func emojiFrecencyPersistence() throws {
+        let db = try DatabaseManager(inMemory: true)
+        let now = Date()
+        try db.recordEmojiUse(emoji: "🚀", at: now)
+        try db.recordEmojiUse(emoji: "🚀", at: now)
+        try db.recordEmojiUse(emoji: "🔥", at: now.addingTimeInterval(-3600))
+
+        let engine = SearchEngine(
+            appIndexer: AppIndexer(directories: []),
+            database: db,
+            evaluator: ExpressionEvaluator(currencyService: CurrencyService(database: db))
+        )
+
+        let results = engine.searchEmojis(query: "", now: now)
+        #expect(results.count == EmojiCatalog.all.count)
+        #expect(results[0].character == "🚀")
+        #expect(results[1].character == "🔥")
     }
 }

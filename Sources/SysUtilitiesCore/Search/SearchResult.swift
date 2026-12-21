@@ -40,6 +40,7 @@ public enum SearchResult: Sendable, Equatable {
     case systemSetting(pane: SystemSettingsPane, score: Double, launchCount: Int, matchedIndices: [Int])
     case application(app: AppEntry, score: Double, launchCount: Int, matchedIndices: [Int])
     case clipboard(entry: ClipboardEntry, matchedIndices: [Int])
+    case emoji(item: EmojiItem)
 
     /// Stable identifier for diffing/selection preservation.
     public var id: String {
@@ -54,6 +55,8 @@ public enum SearchResult: Sendable, Equatable {
             return "app:\(app.appKey)"
         case .clipboard(let entry, _):
             return "clip:\(entry.id)"
+        case .emoji(let item):
+            return "emoji:\(item.character)"
         }
     }
 }

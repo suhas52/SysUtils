@@ -47,6 +47,8 @@ public struct ActionContext {
     public let togglePinClipboardEntry: (ClipboardEntry) -> Void
     public let shareClipboardEntry: (ClipboardEntry) -> Void
     public let deleteClipboardEntry: (ClipboardEntry) -> Void
+    public let copyEmoji: (EmojiItem) -> Void
+    public let pasteEmoji: (EmojiItem) -> Void
 
     public init(
         appIcon: @escaping (AppEntry) -> NSImage,
@@ -62,7 +64,9 @@ public struct ActionContext {
         previewClipboardEntry: @escaping (ClipboardEntry) -> Void,
         togglePinClipboardEntry: @escaping (ClipboardEntry) -> Void,
         shareClipboardEntry: @escaping (ClipboardEntry) -> Void,
-        deleteClipboardEntry: @escaping (ClipboardEntry) -> Void
+        deleteClipboardEntry: @escaping (ClipboardEntry) -> Void,
+        copyEmoji: @escaping (EmojiItem) -> Void = { _ in },
+        pasteEmoji: @escaping (EmojiItem) -> Void = { _ in }
     ) {
         self.appIcon = appIcon
         self.currentShortcut = currentShortcut
@@ -78,6 +82,8 @@ public struct ActionContext {
         self.togglePinClipboardEntry = togglePinClipboardEntry
         self.shareClipboardEntry = shareClipboardEntry
         self.deleteClipboardEntry = deleteClipboardEntry
+        self.copyEmoji = copyEmoji
+        self.pasteEmoji = pasteEmoji
     }
 }
 
@@ -256,6 +262,32 @@ public enum LauncherActionBuilder {
             }
             let icon = NSImage(systemSymbolName: headerSymbol, accessibilityDescription: entry.kind.rawValue)
             return (entry.displayTitle, icon, items)
+
+        case .emoji(let item):
+            let items: [LauncherAction] = [
+                LauncherAction(
+                    id: "emoji.copy",
+                    title: "Copy Emoji (\(item.character))",
+                    systemImage: "doc.on.doc",
+                    shortcutHint: "↩",
+                    perform: { context.copyEmoji(item) }
+                ),
+                LauncherAction(
+                    id: "emoji.paste",
+                    title: "Paste into Active App",
+                    systemImage: "doc.on.clipboard",
+                    shortcutHint: "⌘↩",
+                    perform: { context.pasteEmoji(item) }
+                ),
+                LauncherAction(
+                    id: "emoji.copyName",
+                    title: "Copy Name (\(item.displayName))",
+                    systemImage: "textformat",
+                    perform: { context.copyText(item.name, "Copied \"\(item.name)\"") }
+                )
+            ]
+            let icon = NSImage(systemSymbolName: "face.smiling", accessibilityDescription: item.displayName)
+            return ("\(item.character)  \(item.displayName)", icon, items)
         }
     }
 

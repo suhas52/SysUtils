@@ -251,6 +251,16 @@ final class ResultCellView: NSTableCellView {
                 mediaDirectory: clipboardMediaDirectory,
                 isSelected: isSelected
             )
+
+        case .emoji(let item):
+            shortcutPillBox.isHidden = true
+            textTrailingToShortcutConstraint?.isActive = false
+            textTrailingToBadgeConstraint?.isActive = true
+            iconView.image = nil
+            titleLabel.stringValue = "\(item.character)  \(item.displayName)"
+            subtitleLabel.stringValue = item.category.rawValue
+            subtitleLabel.isHidden = false
+            badgeLabel.stringValue = isSelected ? "Copy  ↩" : "Emoji"
         }
     }
 

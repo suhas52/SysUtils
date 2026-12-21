@@ -262,6 +262,9 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onShareClipboardEntry: { [weak self] entry, anchorView in
                 self?.shareClipboardEntry(entry, relativeTo: anchorView)
             },
+            onPasteEmoji: { [weak self] item in
+                self?.pasteEmoji(item)
+            },
             onRecordingStateChanged: { [weak self] isRecording in
                 self?.hotkeyMonitor.setRecordingSuspended(isRecording)
             },
@@ -660,6 +663,28 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
 
         case .clipboard(let entry, _):
             pasteClipboardEntry(entry)
+
+        case .emoji(let item):
+            copyEmojiToClipboard(item)
+        }
+    }
+
+    private func copyEmojiToClipboard(_ item: EmojiItem) {
+        try? database.recordEmojiUse(emoji: item.character)
+        copyToClipboard(item.character, feedback: "Copied \(item.character)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.hidePanel(restorePreviousApp: true)
+        }
+    }
+
+    private func pasteEmoji(_ item: EmojiItem) {
+        try? database.recordEmojiUse(emoji: item.character)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(item.character, forType: .string)
+        hidePanel(restorePreviousApp: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            ClipboardPasteService.postCommandV()
         }
     }
 
@@ -797,6 +822,12 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 togglePanel(mode: .clipboard)
             } else {
                 showPanel(mode: .clipboard)
+            }
+        case .emojiPicker:
+            if viaGlobalShortcut {
+                togglePanel(mode: .emoji)
+            } else {
+                showPanel(mode: .emoji)
             }
         case .ocrRegion:
             runOCR(fullscreen: false)

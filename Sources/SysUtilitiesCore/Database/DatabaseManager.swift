@@ -694,6 +694,57 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    // MARK: - Emoji Usage
+
+    /// Records a copy/paste of an emoji so frequently and recently used emojis appear at the top.
+    public func recordEmojiUse(emoji: String, at date: Date = Date()) throws {
+        let timestamp = date.timeIntervalSince1970
+        try queue.sync {
+            let sql = """
+            INSERT INTO emoji_usage (emoji, use_count, last_used_at)
+            VALUES (?, 1, ?)
+            ON CONFLICT(emoji) DO UPDATE SET
+                use_count = emoji_usage.use_count + 1,
+                last_used_at = MAX(emoji_usage.last_used_at, excluded.last_used_at);
+            """
+            try withStatementLocked(sql) { stmt in
+                bindText(stmt, index: 1, value: emoji)
+                sqlite3_bind_double(stmt, 2, timestamp)
+                try stepDoneLocked(stmt)
+            }
+        }
+    }
+
+    /// Fetches all emoji usage records formatted as `AppUsageRecord` for `FrecencyScorer`.
+    public func fetchAllEmojiUsage() throws -> [String: AppUsageRecord] {
+        try queue.sync {
+            let sql = "SELECT emoji, use_count, last_used_at FROM emoji_usage;"
+            var result: [String: AppUsageRecord] = [:]
+            try withStatementLocked(sql) { stmt in
+                while true {
+                    let rc = sqlite3_step(stmt)
+                    if rc == SQLITE_ROW {
+                        let emoji = columnText(stmt, index: 0) ?? ""
+                        let count = Int(sqlite3_column_int64(stmt, 1))
+                        let lastUsed = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 2))
+                        result[emoji] = AppUsageRecord(
+                            appKey: emoji,
+                            bundleID: nil,
+                            appPath: emoji,
+                            launchCount: count,
+                            lastLaunchedAt: lastUsed
+                        )
+                    } else if rc == SQLITE_DONE {
+                        break
+                    } else {
+                        throw DatabaseError.stepFailed(lastErrorMessageLocked())
+                    }
+                }
+            }
+            return result
+        }
+    }
+
     private func decodeClipboardRow(_ stmt: OpaquePointer) -> ClipboardEntry? {
         let id = sqlite3_column_int64(stmt, 0)
         guard let kindRaw = columnText(stmt, index: 1),
@@ -810,6 +861,12 @@ public final class DatabaseManager: @unchecked Sendable {
 
         CREATE INDEX IF NOT EXISTS idx_clipboard_order
             ON clipboard_entries (is_pinned DESC, pinned_at DESC, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS emoji_usage (
+            emoji TEXT PRIMARY KEY,
+            use_count INTEGER NOT NULL DEFAULT 0,
+            last_used_at REAL NOT NULL
+        );
         """
         try executeLocked(schemaSQL)
     }

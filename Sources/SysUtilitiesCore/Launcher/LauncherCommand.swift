@@ -12,6 +12,7 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         case yomitanLookup = "cmd.yomitan.lookup"
         case yomitanOcrLookup = "cmd.yomitan.ocr"
         case yomitanDictionaries = "cmd.yomitan.dictionaries"
+        case emojiPicker = "cmd.emoji"
     }
 
     public let kind: Kind
@@ -84,9 +85,20 @@ public struct LauncherCommand: Sendable, Equatable, Hashable {
         defaultShortcut: nil
     )
 
+    public static let emojiPicker = LauncherCommand(
+        kind: .emojiPicker,
+        title: "Emoji Picker",
+        shortLabel: "Emoji",
+        subtitle: "",
+        symbolName: "face.smiling",
+        aliases: ["emoji", "emojis", "emoji selector", "selector", "emoticon", "smiley", "face", "symbol", "symbols", "unicode"],
+        defaultShortcut: nil
+    )
+
     /// Ordered list of all built-in commands.
     public static let all: [LauncherCommand] = [
         .clipboardHistory,
+        .emojiPicker,
         .ocrRegion,
         .ocrFullscreen,
         .yomitanLookup,

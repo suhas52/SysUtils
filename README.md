@@ -10,6 +10,7 @@ A lightweight, pure-Swift macOS menu-bar utility combining an app launcher, eval
   - Inline math parser (`+`, `-`, `*`, `/`, `^`, percentages, functions), unit conversions (length, weight, temperature, height shorthand, etc.), and cached currency conversions.
   - Direct deep links to macOS System Settings panes and SysUtilities Settings (`⌘,`).
   - Per-app & built-in command customizable global shortcuts (`⌘K` Actions menu).
+  - Built-in **Emoji Picker** command (`Emoji Picker` in launcher) with keyword search, 8-column grid, SQLite frecency ranking, and instant clipboard copy (`↩`) or paste (`⌘↩`).
 
 - **Clipboard History (`⌥V`)**
   - Stores text, raw pasteboard images/videos, and Finder-copied files/folders by path (without duplicating files).
