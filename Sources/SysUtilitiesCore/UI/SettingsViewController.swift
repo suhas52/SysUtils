@@ -23,6 +23,7 @@ public final class SettingsViewController: NSViewController {
         public let instantSpaceSwitcherEnabled: Bool
         public let mouseActionsEnabled: Bool
         public let reverseMouseScrollEnabled: Bool
+        public let defaultTimezoneIdentifier: String
         public let voiceIsolationStatus: NoiseCancellingController.StatusSnapshot
         public let indexedAppCount: Int
         public let yomitanDictionaryCount: Int
@@ -36,6 +37,7 @@ public final class SettingsViewController: NSViewController {
             instantSpaceSwitcherEnabled: Bool,
             mouseActionsEnabled: Bool,
             reverseMouseScrollEnabled: Bool,
+            defaultTimezoneIdentifier: String = "",
             voiceIsolationStatus: NoiseCancellingController.StatusSnapshot,
             indexedAppCount: Int,
             yomitanDictionaryCount: Int
@@ -48,6 +50,7 @@ public final class SettingsViewController: NSViewController {
             self.instantSpaceSwitcherEnabled = instantSpaceSwitcherEnabled
             self.mouseActionsEnabled = mouseActionsEnabled
             self.reverseMouseScrollEnabled = reverseMouseScrollEnabled
+            self.defaultTimezoneIdentifier = defaultTimezoneIdentifier
             self.voiceIsolationStatus = voiceIsolationStatus
             self.indexedAppCount = indexedAppCount
             self.yomitanDictionaryCount = yomitanDictionaryCount
@@ -64,6 +67,7 @@ public final class SettingsViewController: NSViewController {
     private let onSetInstantSpaceSwitcherEnabled: (Bool) -> Void
     private let onSetMouseActionsEnabled: (Bool) -> Void
     private let onSetReverseMouseScrollEnabled: (Bool) -> Void
+    private let onSelectDefaultTimezone: (String) -> Void
     private let onSetVoiceIsolationEnabled: (Bool) -> Void
     private let onSelectVoiceIsolationMic: (String) -> Void
     private let onInstallVoiceIsolationDriver: () -> Void
@@ -106,6 +110,8 @@ public final class SettingsViewController: NSViewController {
 
     private let appsSubtitleLabel = NSTextField(labelWithString: "")
     private let yomitanSubtitleLabel = NSTextField(labelWithString: "")
+    private let defaultTimezonePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var timezonePickerOptions: [TimezoneService.PickerOption] = []
     private var commandShortcutLabels: [String: NSTextField] = [:]
 
     public init(
@@ -119,6 +125,7 @@ public final class SettingsViewController: NSViewController {
         onSetInstantSpaceSwitcherEnabled: @escaping (Bool) -> Void,
         onSetMouseActionsEnabled: @escaping (Bool) -> Void,
         onSetReverseMouseScrollEnabled: @escaping (Bool) -> Void,
+        onSelectDefaultTimezone: @escaping (String) -> Void = { _ in },
         onSetVoiceIsolationEnabled: @escaping (Bool) -> Void,
         onSelectVoiceIsolationMic: @escaping (String) -> Void,
         onInstallVoiceIsolationDriver: @escaping () -> Void,
@@ -139,6 +146,7 @@ public final class SettingsViewController: NSViewController {
         self.onSetInstantSpaceSwitcherEnabled = onSetInstantSpaceSwitcherEnabled
         self.onSetMouseActionsEnabled = onSetMouseActionsEnabled
         self.onSetReverseMouseScrollEnabled = onSetReverseMouseScrollEnabled
+        self.onSelectDefaultTimezone = onSelectDefaultTimezone
         self.onSetVoiceIsolationEnabled = onSetVoiceIsolationEnabled
         self.onSelectVoiceIsolationMic = onSelectVoiceIsolationMic
         self.onInstallVoiceIsolationDriver = onInstallVoiceIsolationDriver
@@ -225,6 +233,19 @@ public final class SettingsViewController: NSViewController {
 
         appsSubtitleLabel.stringValue = "\(snap.indexedAppCount) applications indexed"
         yomitanSubtitleLabel.stringValue = "\(snap.yomitanDictionaryCount) Yomitan dictionaries installed"
+
+        if timezonePickerOptions.isEmpty {
+            timezonePickerOptions = TimezoneService.pickerOptions()
+            defaultTimezonePopup.removeAllItems()
+            for option in timezonePickerOptions {
+                defaultTimezonePopup.addItem(withTitle: option.title)
+            }
+        }
+        if let selectedIdx = timezonePickerOptions.firstIndex(where: { $0.identifier == snap.defaultTimezoneIdentifier }) {
+            defaultTimezonePopup.selectItem(at: selectedIdx)
+        } else if !timezonePickerOptions.isEmpty {
+            defaultTimezonePopup.selectItem(at: 0)
+        }
 
         for command in LauncherCommand.all {
             if let badge = commandShortcutLabels[command.commandKey] {
@@ -485,7 +506,20 @@ public final class SettingsViewController: NSViewController {
         ])
         addCardToStack(voiceIsolationCard)
 
-        // 4. Built-in Shortcuts Section
+        // 4. Time & Conversions Section
+        addSectionTitle("Time & Conversions")
+        defaultTimezonePopup.target = self
+        defaultTimezonePopup.action = #selector(defaultTimezoneSelected(_:))
+        defaultTimezonePopup.controlSize = .small
+        let timezoneCard = makeCard([
+            makeControlRow(
+                title: "Default Timezone",
+                control: defaultTimezonePopup
+            )
+        ])
+        addCardToStack(timezoneCard)
+
+        // 5. Built-in Shortcuts Section
         addSectionTitle("Built-in Shortcuts")
         var commandRows: [NSView] = []
         for (index, command) in LauncherCommand.all.enumerated() {
@@ -757,6 +791,12 @@ public final class SettingsViewController: NSViewController {
         guard idx >= 0, idx < displayedMicUIDs.count else { return }
         onSelectVoiceIsolationMic(displayedMicUIDs[idx])
         refreshState()
+    }
+
+    @objc private func defaultTimezoneSelected(_ sender: NSPopUpButton) {
+        let idx = sender.indexOfSelectedItem
+        guard idx >= 0, idx < timezonePickerOptions.count else { return }
+        onSelectDefaultTimezone(timezonePickerOptions[idx].identifier)
     }
 
     @objc private func installVoiceIsolationDriverTapped() {

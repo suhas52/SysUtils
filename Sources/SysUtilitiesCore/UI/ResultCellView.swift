@@ -130,6 +130,10 @@ final class ResultCellView: NSTableCellView {
                 symbolName = "dollarsign.square.fill"
                 badgeText = "Currency  ↩ Copy"
                 tint = .systemGreen
+            case .timezoneConversion:
+                symbolName = "clock.fill"
+                badgeText = "Time  ↩ Copy"
+                tint = .systemOrange
             }
 
             let config = NSImage.SymbolConfiguration(pointSize: 22, weight: .medium)

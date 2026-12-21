@@ -1,16 +1,21 @@
 import Foundation
 
 /// Unified entry point for evaluating calculator expressions, physical unit conversions,
-/// height shorthand (`5'11`), and currency conversions.
+/// height shorthand (`5'11`), currency conversions, and timezone lookups/conversions.
 public final class ExpressionEvaluator: Sendable {
     public let currencyService: CurrencyService
+    public let timezoneService: TimezoneService
 
-    public init(currencyService: CurrencyService = CurrencyService()) {
+    public init(
+        currencyService: CurrencyService = CurrencyService(),
+        timezoneService: TimezoneService = TimezoneService()
+    ) {
         self.currencyService = currencyService
+        self.timezoneService = timezoneService
     }
 
     /// Evaluates `rawQuery`, returning `nil` if it does not look like a calculation or conversion.
-    public func evaluate(_ rawQuery: String) -> EvaluationResult? {
+    public func evaluate(_ rawQuery: String, now: Date = Date()) -> EvaluationResult? {
         let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return nil }
 
@@ -19,17 +24,22 @@ public final class ExpressionEvaluator: Sendable {
             return heightResult
         }
 
-        // 2. Explicit conversion syntax: `<left> (to|in|into|as|->) <target>`
+        // 2. Explicit unit/currency conversion syntax: `<left> (to|in|into|as|->) <target>`
         if let explicitResult = evaluateExplicitConversion(query) {
             return explicitResult
         }
 
-        // 3. Implicit conversion syntax: `<expr> <unitOrCurrency>` or `$50`
+        // 3. Implicit unit/currency conversion syntax: `<expr> <unitOrCurrency>` or `$50`
         if let implicitResult = evaluateImplicitConversion(query) {
             return implicitResult
         }
 
-        // 4. Plain mathematical expression
+        // 4. Timezone lookup or time conversion (`tokyo time`, `japan time`, `jst`, `3pm pst to jst`)
+        if let timezoneResult = timezoneService.evaluate(query, now: now) {
+            return timezoneResult
+        }
+
+        // 5. Plain mathematical expression
         if let value = MathParser.evaluate(query, requireOperatorOrFunction: true) {
             let formatted = MathParser.formatNumber(value)
             let copyable = MathParser.formatNumber(value, grouping: false)

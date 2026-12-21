@@ -67,6 +67,62 @@ struct ExpressionEvaluatorTests {
         #expect(expr.kind == .currencyConversion)
         #expect(expr.formattedAnswer.contains("111.11 USD"))
     }
+
+    @Test("Resolves current time for city, country, and abbreviation queries and converts using default timezone")
+    func timezoneLookupAndConversions() throws {
+        // Fixed instant: 2026-12-21 12:00:00 UTC (winter: PST=-8, EST=-5, IST=+5:30, JST=+9)
+        let utcCal = Calendar(identifier: .gregorian)
+        var comps = DateComponents()
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 21
+        comps.hour = 12
+        comps.minute = 0
+        comps.second = 0
+        let fixedNow = try #require(utcCal.date(from: comps))
+
+        let tzService = TimezoneService(defaultTimeZoneIdentifier: "Asia/Kolkata", userDefaults: nil)
+        let evaluator = ExpressionEvaluator(
+            currencyService: CurrencyService(database: nil),
+            timezoneService: tzService
+        )
+
+        // "tokyo time", "japan time", and "jst" all resolve to 9:00 PM JST on Dec 21
+        for query in ["tokyo time", "japan time", "jst", "time in tokyo"] {
+            let res = try #require(evaluator.evaluate(query, now: fixedNow))
+            #expect(res.kind == .timezoneConversion)
+            #expect(res.formattedAnswer.contains("9:00 PM"))
+            #expect(res.formattedAnswer.contains("JST"))
+            #expect(res.detail.contains("Asia/Tokyo"))
+            #expect(res.detail.contains("+3h 30m from IST"))
+        }
+
+        // Explicit conversion across timezones: 3pm PST (-8) -> 8am JST (+1 day)
+        let explicit = try #require(evaluator.evaluate("3pm pst to jst", now: fixedNow))
+        #expect(explicit.kind == .timezoneConversion)
+        #expect(explicit.formattedAnswer == "8:00 AM JST (+1 day)")
+        #expect(explicit.copyValue == "8:00 AM JST")
+
+        // Conversion using selectable default timezone (IST +5:30 -> JST +9 = +3h 30m)
+        let fromDefault = try #require(evaluator.evaluate("3pm to jst", now: fixedNow))
+        #expect(fromDefault.formattedAnswer == "6:30 PM JST")
+
+        // Implicit conversion from source timezone into default timezone (12:00 UTC -> 5:30 PM IST)
+        let toDefault = try #require(evaluator.evaluate("12:00 utc", now: fixedNow))
+        #expect(toDefault.formattedAnswer == "5:30 PM IST")
+
+        // Changing default timezone dynamically updates default-relative conversions
+        tzService.setDefaultTimeZone(identifier: "America/New_York")
+        #expect(tzService.defaultTimeZone.identifier == "America/New_York")
+        let fromNY = try #require(evaluator.evaluate("9am to tokyo", now: fixedNow))
+        #expect(fromNY.formattedAnswer == "11:00 PM JST")
+
+        // Does not falsely match non-timezone tokens or plain numbers
+        #expect(evaluator.evaluate("15", now: fixedNow) == nil)
+        #expect(evaluator.evaluate("in", now: fixedNow) == nil)
+        #expect(evaluator.evaluate("safari", now: fixedNow) == nil)
+    }
 }
 
 @Suite("Database, FuzzyMatcher, and Frecency Ranking")

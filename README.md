@@ -7,7 +7,7 @@ A lightweight, pure-Swift macOS menu-bar utility combining an app launcher, eval
 - **App Launcher (`⌘Space`)**
   - Indexes `/Applications`, `~/Applications`, `/System/Applications`, utilities, and Cryptex system apps.
   - SQLite-backed frecency and per-query affinity ranking with fuzzy matching.
-  - Inline math parser (`+`, `-`, `*`, `/`, `^`, percentages, functions), unit conversions (length, weight, temperature, height shorthand, etc.), and cached currency conversions.
+  - Inline math parser (`+`, `-`, `*`, `/`, `^`, percentages, functions), unit conversions (length, weight, temperature, height shorthand, etc.), cached currency conversions, and timezone lookups/conversions (`tokyo time`, `japan time`, `jst`, `3pm pst to jst`, `3pm to jst`) with a selectable default timezone in Settings.
   - Direct deep links to macOS System Settings panes and SysUtilities Settings (`⌘,`).
   - Per-app & built-in command customizable global shortcuts (`⌘K` Actions menu).
   - Built-in **Emoji Picker** command (`Emoji Picker` in launcher) with keyword search, 8-column grid, SQLite frecency ranking, and instant clipboard copy (`↩`) or paste (`⌘↩`).

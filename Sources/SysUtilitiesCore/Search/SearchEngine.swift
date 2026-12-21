@@ -63,7 +63,7 @@ public final class SearchEngine: Sendable {
 
         var results: [SearchResult] = []
 
-        if let evaluation = evaluator.evaluate(trimmed) {
+        if let evaluation = evaluator.evaluate(trimmed, now: now) {
             results.append(.evaluation(evaluation))
         }
 

@@ -7,6 +7,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var database: DatabaseManager!
     private var appIndexer: AppIndexer!
     private var currencyService: CurrencyService!
+    private var timezoneService: TimezoneService!
     private var evaluator: ExpressionEvaluator!
     private var searchEngine: SearchEngine!
     private var clipboardMonitor: ClipboardMonitor!
@@ -132,7 +133,11 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         currencyService = CurrencyService(database: database)
         currencyService.refreshIfNeeded()
 
-        evaluator = ExpressionEvaluator(currencyService: currencyService)
+        timezoneService = TimezoneService()
+        evaluator = ExpressionEvaluator(
+            currencyService: currencyService,
+            timezoneService: timezoneService
+        )
         searchEngine = SearchEngine(
             appIndexer: appIndexer,
             database: database,
@@ -362,6 +367,7 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                     instantSpaceSwitcherEnabled: self.isInstantSpaceSwitcherEnabled,
                     mouseActionsEnabled: self.isMouseActionsEnabled,
                     reverseMouseScrollEnabled: self.isReverseMouseScrollEnabled,
+                    defaultTimezoneIdentifier: self.timezoneService.defaultTimeZoneIdentifier,
                     voiceIsolationStatus: self.noiseCancellingController.statusSnapshot(),
                     indexedAppCount: self.appIndexer.currentApps().count,
                     yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
@@ -393,6 +399,10 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             },
             onSetReverseMouseScrollEnabled: { [weak self] enabled in
                 self?.setReverseMouseScrollEnabled(enabled)
+            },
+            onSelectDefaultTimezone: { [weak self] identifier in
+                self?.timezoneService.setDefaultTimeZone(identifier: identifier)
+                self?.settingsViewController?.refreshState()
             },
             onSetVoiceIsolationEnabled: { [weak self] enabled in
                 self?.noiseCancellingController.setEnabled(enabled)

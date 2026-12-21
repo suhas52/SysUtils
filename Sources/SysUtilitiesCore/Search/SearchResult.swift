@@ -6,6 +6,7 @@ public struct EvaluationResult: Sendable, Equatable {
         case calculation
         case unitConversion
         case currencyConversion
+        case timezoneConversion
     }
 
     public let kind: Kind
