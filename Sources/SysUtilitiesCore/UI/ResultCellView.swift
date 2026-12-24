@@ -219,8 +219,8 @@ final class ResultCellView: NSTableCellView {
             }
 
         case .systemSetting(let pane, _, let launchCount, let matchedIndices):
-            iconView.image = pane.iconImage(pointSize: 20)
-            iconView.contentTintColor = .secondaryLabelColor
+            iconView.contentTintColor = nil
+            iconView.image = pane.iconImage(pointSize: 22)
 
             titleLabel.attributedStringValue = Self.highlightedTitle(
                 pane.title,

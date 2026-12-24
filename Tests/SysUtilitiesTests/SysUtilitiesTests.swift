@@ -852,12 +852,15 @@ struct MiddleClickTests {
 @Suite("System Settings Panes")
 struct SystemSettingsPaneTests {
     @Test("All SystemSettingsPane keys are unique and URLs parse cleanly")
+    @MainActor
     func registryIntegrity() {
         let keys = Set(SystemSettingsPane.all.map(\.paneKey))
         #expect(keys.count == SystemSettingsPane.all.count)
         for pane in SystemSettingsPane.all {
             #expect(pane.url != nil)
             #expect(SystemSettingsPane.byKey(pane.paneKey) == pane)
+            #expect(pane.iconSource != .sfSymbol)
+            #expect(pane.iconImage().size.width > 0)
         }
     }
 
