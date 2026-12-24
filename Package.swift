@@ -12,16 +12,7 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "SysUtilitiesAudioRT",
-            path: "Sources/SysUtilitiesAudioRT",
-            linkerSettings: [
-                .linkedFramework("AudioToolbox"),
-                .linkedFramework("CoreAudio")
-            ]
-        ),
-        .target(
             name: "SysUtilitiesCore",
-            dependencies: ["SysUtilitiesAudioRT"],
             path: "Sources/SysUtilitiesCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
@@ -32,8 +23,6 @@ let package = Package(
                 .linkedFramework("IOKit"),
                 .linkedFramework("AVKit"),
                 .linkedFramework("AVFoundation"),
-                .linkedFramework("CoreAudio"),
-                .linkedFramework("AudioToolbox"),
                 .linkedFramework("QuickLookThumbnailing"),
                 .linkedFramework("Vision")
             ]
@@ -45,7 +34,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SysUtilitiesTests",
-            dependencies: ["SysUtilitiesCore", "SysUtilitiesAudioRT"],
+            dependencies: ["SysUtilitiesCore"],
             path: "Tests/SysUtilitiesTests"
         )
     ]

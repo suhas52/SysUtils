@@ -29,7 +29,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
     private var middleClickController: MiddleClickController!
     private var instantSpaceSwitcherController: InstantSpaceSwitcherController!
     private var mouseEnhancementsController: MouseEnhancementsController!
-    private var noiseCancellingController: NoiseCancellingController!
     private var menuBarController: MenuBarController!
 
     private var previousFrontmostApp: NSRunningApplication?
@@ -169,10 +168,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 MouseEnhancementsController.toggleMissionControl()
             }
         )
-        noiseCancellingController = NoiseCancellingController()
-        noiseCancellingController.onStatusChanged = { [weak self] in
-            self?.settingsViewController?.refreshState()
-        }
 
         do {
             yomitanDatabase = try YomitanDatabase()
@@ -188,7 +183,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         try? database.seedDefaultShortcutsIfNeeded(LauncherCommand.defaultShortcutSeeds)
         reloadAppShortcuts()
         clipboardMonitor.start()
-        noiseCancellingController.startIfEnabled()
 
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
@@ -220,7 +214,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
         windowSwitcherController?.cancel()
         middleClickController?.stop()
         mouseEnhancementsController?.stop()
-        noiseCancellingController?.stop()
         hotkeyMonitor?.stop()
         clipboardMonitor?.stop()
         appIndexer?.stopWatching()
@@ -345,15 +338,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                         instantSpaceSwitcherEnabled: false,
                         mouseActionsEnabled: false,
                         reverseMouseScrollEnabled: false,
-                        voiceIsolationStatus: NoiseCancellingController.StatusSnapshot(
-                            isEnabled: false,
-                            isRunning: false,
-                            selectedMicUID: "",
-                            availableMics: [],
-                            driverInstalled: false,
-                            bridgeReady: false,
-                            statusMessage: ""
-                        ),
                         indexedAppCount: 0,
                         yomitanDictionaryCount: 0
                     )
@@ -368,7 +352,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                     mouseActionsEnabled: self.isMouseActionsEnabled,
                     reverseMouseScrollEnabled: self.isReverseMouseScrollEnabled,
                     defaultTimezoneIdentifier: self.timezoneService.defaultTimeZoneIdentifier,
-                    voiceIsolationStatus: self.noiseCancellingController.statusSnapshot(),
                     indexedAppCount: self.appIndexer.currentApps().count,
                     yomitanDictionaryCount: (try? self.yomitanDatabase.getDictionaries())?.count ?? 0
                 )
@@ -403,15 +386,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
             onSelectDefaultTimezone: { [weak self] identifier in
                 self?.timezoneService.setDefaultTimeZone(identifier: identifier)
                 self?.settingsViewController?.refreshState()
-            },
-            onSetVoiceIsolationEnabled: { [weak self] enabled in
-                self?.noiseCancellingController.setEnabled(enabled)
-            },
-            onSelectVoiceIsolationMic: { [weak self] uid in
-                self?.noiseCancellingController.selectMicrophone(uid: uid)
-            },
-            onInstallVoiceIsolationDriver: { [weak self] in
-                self?.noiseCancellingController.installDriverAndRefresh()
             },
             onRefreshApps: { [weak self] in
                 guard let self else { return 0 }
@@ -1067,8 +1041,6 @@ public final class AppCoordinator: NSObject, NSApplicationDelegate, NSSharingSer
                 "instantSpaceSwitcherEnabled",
                 "mouseActionsEnabled",
                 "reverseMouseScrollEnabled",
-                "sottoEnabled",
-                "sottoMicUID",
             ]
             for key in keysToCopy where defaults.object(forKey: key) == nil {
                 if let val = legacyDefaults.object(forKey: key) {

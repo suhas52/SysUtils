@@ -24,8 +24,6 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>SysUtilities needs microphone access to forward your selected microphone with Apple Voice Isolation to the virtual microphone.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

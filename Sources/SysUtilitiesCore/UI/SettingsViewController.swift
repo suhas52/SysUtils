@@ -24,7 +24,6 @@ public final class SettingsViewController: NSViewController {
         public let mouseActionsEnabled: Bool
         public let reverseMouseScrollEnabled: Bool
         public let defaultTimezoneIdentifier: String
-        public let voiceIsolationStatus: NoiseCancellingController.StatusSnapshot
         public let indexedAppCount: Int
         public let yomitanDictionaryCount: Int
 
@@ -38,7 +37,6 @@ public final class SettingsViewController: NSViewController {
             mouseActionsEnabled: Bool,
             reverseMouseScrollEnabled: Bool,
             defaultTimezoneIdentifier: String = "",
-            voiceIsolationStatus: NoiseCancellingController.StatusSnapshot,
             indexedAppCount: Int,
             yomitanDictionaryCount: Int
         ) {
@@ -51,7 +49,6 @@ public final class SettingsViewController: NSViewController {
             self.mouseActionsEnabled = mouseActionsEnabled
             self.reverseMouseScrollEnabled = reverseMouseScrollEnabled
             self.defaultTimezoneIdentifier = defaultTimezoneIdentifier
-            self.voiceIsolationStatus = voiceIsolationStatus
             self.indexedAppCount = indexedAppCount
             self.yomitanDictionaryCount = yomitanDictionaryCount
         }
@@ -68,9 +65,6 @@ public final class SettingsViewController: NSViewController {
     private let onSetMouseActionsEnabled: (Bool) -> Void
     private let onSetReverseMouseScrollEnabled: (Bool) -> Void
     private let onSelectDefaultTimezone: (String) -> Void
-    private let onSetVoiceIsolationEnabled: (Bool) -> Void
-    private let onSelectVoiceIsolationMic: (String) -> Void
-    private let onInstallVoiceIsolationDriver: () -> Void
     private let onRefreshApps: () -> Int
     private let onOpenYomitanDictionaries: () -> Void
     private let onSaveShortcut: (String, HotkeySpec) -> Void
@@ -101,13 +95,6 @@ public final class SettingsViewController: NSViewController {
     private let launchAtLoginSwitch = NSSwitch()
     private let launchAtLoginSubtitle = NSTextField(wrappingLabelWithString: "")
 
-    private let voiceIsolationEnableSwitch = NSSwitch()
-    private let voiceIsolationStatusSubtitle = NSTextField(wrappingLabelWithString: "")
-    private let voiceIsolationMicPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let voiceIsolationDriverBadge = NSTextField(labelWithString: "")
-    private let voiceIsolationDriverButton = NSButton(title: "Install Driver…", target: nil, action: nil)
-    private var displayedMicUIDs: [String] = []
-
     private let appsSubtitleLabel = NSTextField(labelWithString: "")
     private let yomitanSubtitleLabel = NSTextField(labelWithString: "")
     private let defaultTimezonePopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -126,9 +113,6 @@ public final class SettingsViewController: NSViewController {
         onSetMouseActionsEnabled: @escaping (Bool) -> Void,
         onSetReverseMouseScrollEnabled: @escaping (Bool) -> Void,
         onSelectDefaultTimezone: @escaping (String) -> Void = { _ in },
-        onSetVoiceIsolationEnabled: @escaping (Bool) -> Void,
-        onSelectVoiceIsolationMic: @escaping (String) -> Void,
-        onInstallVoiceIsolationDriver: @escaping () -> Void,
         onRefreshApps: @escaping () -> Int,
         onOpenYomitanDictionaries: @escaping () -> Void,
         onSaveShortcut: @escaping (String, HotkeySpec) -> Void,
@@ -147,9 +131,6 @@ public final class SettingsViewController: NSViewController {
         self.onSetMouseActionsEnabled = onSetMouseActionsEnabled
         self.onSetReverseMouseScrollEnabled = onSetReverseMouseScrollEnabled
         self.onSelectDefaultTimezone = onSelectDefaultTimezone
-        self.onSetVoiceIsolationEnabled = onSetVoiceIsolationEnabled
-        self.onSelectVoiceIsolationMic = onSelectVoiceIsolationMic
-        self.onInstallVoiceIsolationDriver = onInstallVoiceIsolationDriver
         self.onRefreshApps = onRefreshApps
         self.onOpenYomitanDictionaries = onOpenYomitanDictionaries
         self.onSaveShortcut = onSaveShortcut
@@ -196,40 +177,6 @@ public final class SettingsViewController: NSViewController {
 
         let loginEnabled = (SMAppService.mainApp.status == .enabled)
         launchAtLoginSwitch.state = loginEnabled ? .on : .off
-
-        let voiceIsolation = snap.voiceIsolationStatus
-        voiceIsolationEnableSwitch.state = voiceIsolation.isEnabled ? .on : .off
-        voiceIsolationEnableSwitch.isEnabled = voiceIsolation.bridgeReady
-        voiceIsolationStatusSubtitle.stringValue = voiceIsolation.statusMessage
-        voiceIsolationStatusSubtitle.textColor = (voiceIsolation.isRunning) ? .systemGreen : .secondaryLabelColor
-
-        let newUIDs = voiceIsolation.availableMics.map(\.uid)
-        if newUIDs != displayedMicUIDs {
-            displayedMicUIDs = newUIDs
-            voiceIsolationMicPopup.removeAllItems()
-            if voiceIsolation.availableMics.isEmpty {
-                voiceIsolationMicPopup.addItem(withTitle: "No Physical Microphones")
-                voiceIsolationMicPopup.isEnabled = false
-            } else {
-                for mic in voiceIsolation.availableMics {
-                    voiceIsolationMicPopup.addItem(withTitle: mic.name)
-                }
-                voiceIsolationMicPopup.isEnabled = true
-            }
-        }
-        if let idx = displayedMicUIDs.firstIndex(of: voiceIsolation.selectedMicUID) {
-            voiceIsolationMicPopup.selectItem(at: idx)
-        }
-
-        if voiceIsolation.driverInstalled {
-            voiceIsolationDriverBadge.stringValue = voiceIsolation.bridgeReady ? "● Ready" : "● Installed"
-            voiceIsolationDriverBadge.textColor = voiceIsolation.bridgeReady ? .systemGreen : .systemOrange
-            voiceIsolationDriverButton.title = "Reinstall Driver…"
-        } else {
-            voiceIsolationDriverBadge.stringValue = "● Not Installed"
-            voiceIsolationDriverBadge.textColor = .systemOrange
-            voiceIsolationDriverButton.title = "Install Driver…"
-        }
 
         appsSubtitleLabel.stringValue = "\(snap.indexedAppCount) applications indexed"
         yomitanSubtitleLabel.stringValue = "\(snap.yomitanDictionaryCount) Yomitan dictionaries installed"
@@ -470,43 +417,7 @@ public final class SettingsViewController: NSViewController {
         ])
         addCardToStack(featuresCard)
 
-        // 3. Voice Isolation Microphone Passthrough
-        addSectionTitle("Voice Isolation Mic")
-        voiceIsolationEnableSwitch.target = self
-        voiceIsolationEnableSwitch.action = #selector(voiceIsolationEnableToggled(_:))
-        voiceIsolationMicPopup.target = self
-        voiceIsolationMicPopup.action = #selector(voiceIsolationMicSelected(_:))
-        voiceIsolationMicPopup.controlSize = .small
-
-        voiceIsolationDriverBadge.font = .systemFont(ofSize: 11, weight: .semibold)
-        voiceIsolationDriverBadge.setContentHuggingPriority(.required, for: .horizontal)
-        let driverTitle = NSTextField(labelWithString: "Virtual Audio HAL Driver")
-        driverTitle.font = .systemFont(ofSize: 13.5, weight: .medium)
-        let driverTitleRow = NSStackView(views: [driverTitle, voiceIsolationDriverBadge])
-        driverTitleRow.orientation = .horizontal
-        driverTitleRow.spacing = 8
-        driverTitleRow.alignment = .firstBaseline
-        voiceIsolationDriverButton.bezelStyle = .rounded
-        voiceIsolationDriverButton.controlSize = .small
-        voiceIsolationDriverButton.target = self
-        voiceIsolationDriverButton.action = #selector(installVoiceIsolationDriverTapped)
-        voiceIsolationDriverButton.setContentHuggingPriority(.required, for: .horizontal)
-
-        let voiceIsolationCard = makeCard([
-            makeSwitchRow(
-                title: "Enable Voice Isolation Passthrough",
-                subtitleLabel: voiceIsolationStatusSubtitle,
-                toggle: voiceIsolationEnableSwitch
-            ),
-            makeControlRow(
-                title: "Input Microphone",
-                control: voiceIsolationMicPopup
-            ),
-            wrapRow(left: driverTitleRow, right: voiceIsolationDriverButton),
-        ])
-        addCardToStack(voiceIsolationCard)
-
-        // 4. Time & Conversions Section
+        // 3. Time & Conversions Section
         addSectionTitle("Time & Conversions")
         defaultTimezonePopup.target = self
         defaultTimezonePopup.action = #selector(defaultTimezoneSelected(_:))
@@ -519,7 +430,7 @@ public final class SettingsViewController: NSViewController {
         ])
         addCardToStack(timezoneCard)
 
-        // 5. Built-in Shortcuts Section
+        // 4. Built-in Shortcuts Section
         addSectionTitle("Built-in Shortcuts")
         var commandRows: [NSView] = []
         for (index, command) in LauncherCommand.all.enumerated() {
@@ -781,27 +692,10 @@ public final class SettingsViewController: NSViewController {
         refreshState()
     }
 
-    @objc private func voiceIsolationEnableToggled(_ sender: NSSwitch) {
-        onSetVoiceIsolationEnabled(sender.state == .on)
-        refreshState()
-    }
-
-    @objc private func voiceIsolationMicSelected(_ sender: NSPopUpButton) {
-        let idx = sender.indexOfSelectedItem
-        guard idx >= 0, idx < displayedMicUIDs.count else { return }
-        onSelectVoiceIsolationMic(displayedMicUIDs[idx])
-        refreshState()
-    }
-
     @objc private func defaultTimezoneSelected(_ sender: NSPopUpButton) {
         let idx = sender.indexOfSelectedItem
         guard idx >= 0, idx < timezonePickerOptions.count else { return }
         onSelectDefaultTimezone(timezonePickerOptions[idx].identifier)
-    }
-
-    @objc private func installVoiceIsolationDriverTapped() {
-        onInstallVoiceIsolationDriver()
-        refreshState()
     }
 
     @objc private func launchAtLoginSwitchToggled(_ sender: NSSwitch) {
